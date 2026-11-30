@@ -25,9 +25,9 @@ private:
     volatile LONG   m_refc = 1;
 
 public:
-	ULONG   ulLineNumber;
-	LONG    lCharacterPosition;
-	BSTR    bstrSourceLine;
+    ULONG   ulLineNumber;
+    LONG    lCharacterPosition;
+    BSTR    bstrSourceLine;
 
 public:
     ActiveScriptError(const EXCEPINFO& r){
@@ -41,18 +41,18 @@ public:
         pfnDeferredFillIn = nullptr;
         scode = r.scode;
 
-		ulLineNumber = 0;
-		lCharacterPosition = -1;
-		bstrSourceLine = nullptr;
+        ulLineNumber = 0;
+        lCharacterPosition = -1;
+        bstrSourceLine = nullptr;
     }
-	ActiveScriptError(
-		LPCWSTR	pSource_,
-		LPCWSTR pDescription_,
-		SCODE	scode_,
-		ULONG   ulLineNumber_,
-		LONG    lCharacterPosition_,
-		LPCWSTR pSourceLine_
-	){
+    ActiveScriptError(
+        LPCWSTR pSource_,
+        LPCWSTR pDescription_,
+        SCODE   scode_,
+        ULONG   ulLineNumber_,
+        LONG    lCharacterPosition_,
+        LPCWSTR pSourceLine_
+    ){
         wCode = 0;
         wReserved = 0;
         bstrSource = SysAllocString(pSource_);
@@ -63,10 +63,10 @@ public:
         pfnDeferredFillIn = nullptr;
         scode = scode_;
 
-		ulLineNumber = ulLineNumber_;
-		lCharacterPosition = lCharacterPosition_;
-		bstrSourceLine = SysAllocString(pSourceLine_);
-	}
+        ulLineNumber = ulLineNumber_;
+        lCharacterPosition = lCharacterPosition_;
+        bstrSourceLine = SysAllocString(pSourceLine_);
+    }
     virtual ~ActiveScriptError(){
         SysFreeString(bstrSource);
         SysFreeString(bstrDescription);
@@ -1908,21 +1908,21 @@ public:
             int lt = SysStringLen(tgt);
             int e = SysStringLen(src)-lt;
             int s = 0;
-			int i = s;
-			if(0 < lt){
-				while( i <= e ){
-					if(n && cmp(src+i, tgt, lt) == 0){
-						rv.push_back( SysAllocStringLen(src+s, i-s) );
-						s = i + lt;
-						i = s;
-						n -= (n < 0) ? 0 : 1;
-					}else{
-						i += 1;
-					}
-				}
-			}else{
-				i = e + 1;
-			}
+            int i = s;
+            if(0 < lt){
+                while( i <= e ){
+                    if(n && cmp(src+i, tgt, lt) == 0){
+                        rv.push_back( SysAllocStringLen(src+s, i-s) );
+                        s = i + lt;
+                        i = s;
+                        n -= (n < 0) ? 0 : 1;
+                    }else{
+                        i += 1;
+                    }
+                }
+            }else{
+                i = e + 1;
+            }
             rv.push_back( SysAllocStringLen(src+s, i-s) );
         }
 
@@ -3080,7 +3080,7 @@ private:
     volatile LONG       m_refc   = 1;
 
 public:
-	IActiveScriptSite* m_pSite;
+    IActiveScriptSite* m_pSite;
 
     VBScript    m_sub_vbs;
     CProcessor* m_sub_pPrcs;
@@ -3112,24 +3112,24 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject){
         if(!ppvObject) return E_POINTER;
 
-		if(::IsEqualGUID(riid, IID_ITypeInfo)){
-			*ppvObject = (ITypeInfo*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_ITypeComp)){
-			*ppvObject = (ITypeComp*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IUnknown)){
-			*ppvObject = (IDispatch*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IDispatch)){
-			*ppvObject = (IDispatch*)this;
-		}else{
-			return E_NOINTERFACE;
-		}
+        if(::IsEqualGUID(riid, IID_ITypeInfo)){
+            *ppvObject = (ITypeInfo*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_ITypeComp)){
+            *ppvObject = (ITypeComp*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IUnknown)){
+            *ppvObject = (IDispatch*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IDispatch)){
+            *ppvObject = (IDispatch*)this;
+        }else{
+            return E_NOINTERFACE;
+        }
 
-		this->AddRef();
-		return S_OK;
-	}
+        this->AddRef();
+        return S_OK;
+    }
     ULONG STDMETHODCALLTYPE AddRef(){ return InterlockedIncrement(&m_refc); }
     ULONG STDMETHODCALLTYPE Release(){ LONG refc = InterlockedDecrement(&m_refc); if(!refc){ delete this; return 0; } return refc; }
 
@@ -3295,24 +3295,24 @@ public:
 
 
 class OBScript : public IDispatch,
-	public IActiveScriptParse,
-	public IActiveScript,
+    public IActiveScriptParse,
+    public IActiveScript,
     public IObjectSafety,
     public ITypeInfo,
     public ITypeComp{
 private:
     volatile LONG       m_refc   = 1;
 
-	IActiveScriptSite* m_pSite = nullptr;
+    IActiveScriptSite* m_pSite = nullptr;
     SCRIPTSTATE        m_ss = SCRIPTSTATE_UNINITIALIZED;
 
-	VBScript	m_vbs;
-	CExtension	m_ext;
+    VBScript    m_vbs;
+    CExtension  m_ext;
     CProcessor* m_pPrcs = nullptr;
 
     std::map<istring, _disp_ptr_t> m_modules;
 
-	bool m_stop = false;
+    bool m_stop = false;
 
 private:
     void ReleaseGlobalAndClearModules(){
@@ -3337,52 +3337,52 @@ DEBUG("%s\n", __func__)
     }
 
 // IActiveScriptParse
-	HRESULT STDMETHODCALLTYPE InitNew(void
-	){
+    HRESULT STDMETHODCALLTYPE InitNew(void
+    ){
 DEBUG("%s\n", __func__)
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE AddScriptlet( 
-		/* [in] */ __RPC__in LPCOLESTR pstrDefaultName,
-		/* [in] */ __RPC__in LPCOLESTR pstrCode,
-		/* [in] */ __RPC__in LPCOLESTR pstrItemName,
-		/* [in] */ __RPC__in LPCOLESTR pstrSubItemName,
-		/* [in] */ __RPC__in LPCOLESTR pstrEventName,
-		/* [in] */ __RPC__in LPCOLESTR pstrDelimiter,
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE AddScriptlet( 
+        /* [in] */ __RPC__in LPCOLESTR pstrDefaultName,
+        /* [in] */ __RPC__in LPCOLESTR pstrCode,
+        /* [in] */ __RPC__in LPCOLESTR pstrItemName,
+        /* [in] */ __RPC__in LPCOLESTR pstrSubItemName,
+        /* [in] */ __RPC__in LPCOLESTR pstrEventName,
+        /* [in] */ __RPC__in LPCOLESTR pstrDelimiter,
 #ifdef _WIN64
-		/* [in] */ DWORDLONG dwSourceContextCookie,
+        /* [in] */ DWORDLONG dwSourceContextCookie,
 #else
-		/* [in] */ DWORD     dwSourceContextCookie,
+        /* [in] */ DWORD     dwSourceContextCookie,
 #endif
-		/* [in] */ ULONG ulStartingLineNumber,
-		/* [in] */ DWORD dwFlags,
-		/* [out] */ __RPC__deref_out_opt BSTR *pbstrName,
-		/* [out] */ __RPC__out EXCEPINFO *pexcepinfo
-	){
+        /* [in] */ ULONG ulStartingLineNumber,
+        /* [in] */ DWORD dwFlags,
+        /* [out] */ __RPC__deref_out_opt BSTR *pbstrName,
+        /* [out] */ __RPC__out EXCEPINFO *pexcepinfo
+    ){
 DEBUG("%s: %ls\n", __func__, pstrCode)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE ParseScriptText( 
-		/* [in] */ __RPC__in LPCOLESTR pstrCode,
-		/* [in] */ __RPC__in LPCOLESTR pstrItemName,
-		/* [in] */ __RPC__in_opt IUnknown *punkContext,
-		/* [in] */ __RPC__in LPCOLESTR pstrDelimiter,
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE ParseScriptText( 
+        /* [in] */ __RPC__in LPCOLESTR pstrCode,
+        /* [in] */ __RPC__in LPCOLESTR pstrItemName,
+        /* [in] */ __RPC__in_opt IUnknown *punkContext,
+        /* [in] */ __RPC__in LPCOLESTR pstrDelimiter,
 #ifdef _WIN64
-		/* [in] */ DWORDLONG dwSourceContextCookie,
+        /* [in] */ DWORDLONG dwSourceContextCookie,
 #else
-		/* [in] */ DWORD     dwSourceContextCookie,
+        /* [in] */ DWORD     dwSourceContextCookie,
 #endif
-		/* [in] */ ULONG ulStartingLineNumber,
-		/* [in] */ DWORD dwFlags,
-		/* [out] */ __RPC__out VARIANT *pvarResult,
-		/* [out] */ __RPC__out EXCEPINFO *pexcepinfo
-	){
+        /* [in] */ ULONG ulStartingLineNumber,
+        /* [in] */ DWORD dwFlags,
+        /* [out] */ __RPC__out VARIANT *pvarResult,
+        /* [out] */ __RPC__out EXCEPINFO *pexcepinfo
+    ){
 DEBUG("%s: %ls\n", __func__, pstrCode)
         HRESULT hr = E_FAIL;
 
-		if(dwFlags & SCRIPTTEXT_ISEXPRESSION){
+        if(dwFlags & SCRIPTTEXT_ISEXPRESSION){
             CProcessor* pPrcs = m_pPrcs;
             if(pstrItemName){
                 auto found = m_modules.find(pstrItemName);
@@ -3439,16 +3439,16 @@ DEBUG("%s: %ls\n", __func__, pstrCode)
 
         size_t errline;
         if(!prog->isReady(errline)){
-			ActiveScriptError* perr = new ActiveScriptError(
-				L"openvbs",
-				L"parse error",
-				E_INVALIDARG,
-				ulStartingLineNumber + errline,
-				-1,
-				L"..."
-			);
-			m_pSite->OnScriptError(perr);
-			perr->Release();
+            ActiveScriptError* perr = new ActiveScriptError(
+                L"openvbs",
+                L"parse error",
+                E_INVALIDARG,
+                ulStartingLineNumber + errline,
+                -1,
+                L"..."
+            );
+            m_pSite->OnScriptError(perr);
+            perr->Release();
 
             hr = SCRIPT_E_REPORTED;
         }else{
@@ -3522,36 +3522,36 @@ DEBUG("%s: %ls\n", __func__, pstrCode)
 
         free(buf);
 
-		return hr;
-	}
+        return hr;
+    }
 
 // IActiveScript
-	HRESULT STDMETHODCALLTYPE SetScriptSite( 
-		/* [in] */ __RPC__in_opt IActiveScriptSite *pass
-	){
+    HRESULT STDMETHODCALLTYPE SetScriptSite( 
+        /* [in] */ __RPC__in_opt IActiveScriptSite *pass
+    ){
 DEBUG("%s\n", __func__)
         if(!pass) return E_POINTER;
 
         if(m_pSite){
             m_pSite->Release();
         }
-		(m_pSite = pass)->AddRef();
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetScriptSite( 
-		/* [in] */ __RPC__in REFIID riid,
-		/* [iid_is][out] */ __RPC__deref_out_opt void **ppvObject
-	){
+        (m_pSite = pass)->AddRef();
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetScriptSite( 
+        /* [in] */ __RPC__in REFIID riid,
+        /* [iid_is][out] */ __RPC__deref_out_opt void **ppvObject
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE SetScriptState( 
-		/* [in] */ SCRIPTSTATE ss
-	){
-		if(ss == SCRIPTSTATE_INITIALIZED){
-			// AddNamedItem has been called
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE SetScriptState( 
+        /* [in] */ SCRIPTSTATE ss
+    ){
+        if(ss == SCRIPTSTATE_INITIALIZED){
+            // AddNamedItem has been called
             ReleaseGlobalAndClearModules();//NEEDED: above m_pPrcs
 
             if(m_pPrcs){
@@ -3560,8 +3560,8 @@ DEBUG("%s\n", __func__)
                 m_vbs.Clear();
                 m_stop = false;
             }
-		}else
-		if(ss == SCRIPTSTATE_STARTED || ss == SCRIPTSTATE_CONNECTED){
+        }else
+        if(ss == SCRIPTSTATE_STARTED || ss == SCRIPTSTATE_CONNECTED){
             // Obtain context objects
             auto i = m_ext.begin();
             while( i != m_ext.end() ){
@@ -3577,7 +3577,7 @@ DEBUG("%s\n", __func__)
                 ++i;
             }
 
-			// Start this script
+            // Start this script
             if(!m_pPrcs){
                 const wchar_t* empty = L"";
                 _prog_ptr_t emptyProg(new CProgram(empty), false);
@@ -3586,44 +3586,44 @@ DEBUG("%s\n", __func__)
             }
             HRESULT hr = (*m_pPrcs)();
 
-			if(FAILED(hr)){
+            if(FAILED(hr)){
                 ActiveScriptError* perr = new ActiveScriptError( m_pPrcs->m_err );
-				perr->ulLineNumber = m_pPrcs->m_err->dwHelpContext;
+                perr->ulLineNumber = m_pPrcs->m_err->dwHelpContext;
                 m_pSite->OnScriptError(perr);
                 perr->Release();
-			}
-		}else
-		if(ss == SCRIPTSTATE_UNINITIALIZED){
-			// ASP execution is end
+            }
+        }else
+        if(ss == SCRIPTSTATE_UNINITIALIZED){
+            // ASP execution is end
             if(m_pPrcs) m_pPrcs->Reset();
-			m_stop = false;
+            m_stop = false;
 
             auto i = m_ext.begin();
             while( i != m_ext.end() ){
                 i->second = (IDispatch*)nullptr;
                 ++i;
             }
-		}else{
+        }else{
             // none
         }
 
         m_ss = ss;
-		// m_pSite->OnStateChange(ss);
+        // m_pSite->OnStateChange(ss);
 
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetScriptState( 
-		/* [out] */ __RPC__out SCRIPTSTATE *pssState
-	){
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetScriptState( 
+        /* [out] */ __RPC__out SCRIPTSTATE *pssState
+    ){
 DEBUG("%s\n", __func__)
 *pssState = m_ss;
 return S_OK;
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE Close(void
-	){
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE Close(void
+    ){
 DEBUG("%s\n", __func__)
         ReleaseGlobalAndClearModules();//NEEDED: above m_pPrcs
         if(m_pSite){
@@ -3637,13 +3637,13 @@ DEBUG("%s\n", __func__)
         m_ext.clear();
         m_vbs.Clear();
         m_ss = SCRIPTSTATE_CLOSED;
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE AddNamedItem( 
-		/* [in] */ __RPC__in LPCOLESTR pstrName,
-		/* [in] */ DWORD dwFlags
-	){
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE AddNamedItem( 
+        /* [in] */ __RPC__in LPCOLESTR pstrName,
+        /* [in] */ DWORD dwFlags
+    ){
 DEBUG("%s: %ls 0x%04x\n", __func__, pstrName, dwFlags)
         if(dwFlags & SCRIPTITEM_CODEONLY){
             auto found = m_modules.find(pstrName);
@@ -3655,38 +3655,38 @@ DEBUG("%s: %ls 0x%04x\n", __func__, pstrName, dwFlags)
             }
         }
 
-		IUnknown* p = nullptr;
-		ITypeInfo* pType = nullptr;
-		if( (dwFlags & SCRIPTITEM_ISVISIBLE) && SUCCEEDED(m_pSite->GetItemInfo(pstrName, SCRIPTINFO_IUNKNOWN, &p, &pType)) ){
-			IDispatch* pd = nullptr;
-			if( SUCCEEDED(p->QueryInterface(IID_IDispatch, (void**)&pd)) ){
-				m_ext[pstrName] = (IDispatch*)pd;
+        IUnknown* p = nullptr;
+        ITypeInfo* pType = nullptr;
+        if( (dwFlags & SCRIPTITEM_ISVISIBLE) && SUCCEEDED(m_pSite->GetItemInfo(pstrName, SCRIPTINFO_IUNKNOWN, &p, &pType)) ){
+            IDispatch* pd = nullptr;
+            if( SUCCEEDED(p->QueryInterface(IID_IDispatch, (void**)&pd)) ){
+                m_ext[pstrName] = (IDispatch*)pd;
 
                 if(dwFlags & SCRIPTITEM_GLOBALMEMBERS){
                     m_vbs.m_addedItems.push_back((IDispatch*)pd);
                 }
 
-				pd->Release();
-			}
-			p->Release();
-		}
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE AddTypeLib( 
-		/* [in] */ __RPC__in REFGUID rguidTypeLib,
-		/* [in] */ DWORD dwMajor,
-		/* [in] */ DWORD dwMinor,
-		/* [in] */ DWORD dwFlags
-	){
+                pd->Release();
+            }
+            p->Release();
+        }
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE AddTypeLib( 
+        /* [in] */ __RPC__in REFGUID rguidTypeLib,
+        /* [in] */ DWORD dwMajor,
+        /* [in] */ DWORD dwMinor,
+        /* [in] */ DWORD dwFlags
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetScriptDispatch( 
-		/* [in] */ __RPC__in LPCOLESTR pstrItemName,
-		/* [out] */ __RPC__deref_out_opt IDispatch **ppdisp
-	){
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetScriptDispatch( 
+        /* [in] */ __RPC__in LPCOLESTR pstrItemName,
+        /* [out] */ __RPC__deref_out_opt IDispatch **ppdisp
+    ){
 DEBUG("%s\n", __func__)
         if(pstrItemName){
             auto found = m_modules.find(pstrItemName);
@@ -3699,47 +3699,47 @@ DEBUG("%s\n", __func__)
             (*ppdisp = (IDispatch*)this)->AddRef();
         }
         return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetCurrentScriptThreadID( 
-		/* [out] */ __RPC__out SCRIPTTHREADID *pstidThread
-	){
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetCurrentScriptThreadID( 
+        /* [out] */ __RPC__out SCRIPTTHREADID *pstidThread
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetScriptThreadID( 
-		/* [in] */ DWORD dwWin32ThreadId,
-		/* [out] */ __RPC__out SCRIPTTHREADID *pstidThread
-	){
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetScriptThreadID( 
+        /* [in] */ DWORD dwWin32ThreadId,
+        /* [out] */ __RPC__out SCRIPTTHREADID *pstidThread
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE GetScriptThreadState( 
-		/* [in] */ SCRIPTTHREADID stidThread,
-		/* [out] */ __RPC__out SCRIPTTHREADSTATE *pstsState
-	){
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE GetScriptThreadState( 
+        /* [in] */ SCRIPTTHREADID stidThread,
+        /* [out] */ __RPC__out SCRIPTTHREADSTATE *pstsState
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
-	
-	HRESULT STDMETHODCALLTYPE InterruptScriptThread( 
-		/* [in] */ SCRIPTTHREADID stidThread,
-		/* [in] */ __RPC__in const EXCEPINFO *pexcepinfo,
-		/* [in] */ DWORD dwFlags
-	){
+        return E_NOTIMPL;
+    }
+    
+    HRESULT STDMETHODCALLTYPE InterruptScriptThread( 
+        /* [in] */ SCRIPTTHREADID stidThread,
+        /* [in] */ __RPC__in const EXCEPINFO *pexcepinfo,
+        /* [in] */ DWORD dwFlags
+    ){
 DEBUG("%s\n", __func__)
-		m_stop = true;
-		return S_OK;
-	}
-	
-	HRESULT STDMETHODCALLTYPE Clone( 
-		/* [out] */ __RPC__deref_out_opt IActiveScript **ppscript
-	){
+        m_stop = true;
+        return S_OK;
+    }
+    
+    HRESULT STDMETHODCALLTYPE Clone( 
+        /* [out] */ __RPC__deref_out_opt IActiveScript **ppscript
+    ){
 DEBUG("%s\n", __func__)
-		return E_NOTIMPL;
-	}
+        return E_NOTIMPL;
+    }
 
 // IObjectSafety
     DWORD m_dwSafety = 0;
@@ -3763,33 +3763,33 @@ DEBUG("%s\n", __func__)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject){
         if(!ppvObject) return E_POINTER;
 
-		if(::IsEqualGUID(riid, IID_ITypeInfo)){
-			*ppvObject = (ITypeInfo*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_ITypeComp)){
-			*ppvObject = (ITypeComp*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IActiveScriptParse)){
-			*ppvObject = (IActiveScriptParse*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IActiveScript)){
-			*ppvObject = (IActiveScript*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IObjectSafety)){
-			*ppvObject = (IObjectSafety*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IUnknown)){
-			*ppvObject = (IDispatch*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IDispatch)){
-			*ppvObject = (IDispatch*)this;
-		}else{
-			return E_NOINTERFACE;
-		}
+        if(::IsEqualGUID(riid, IID_ITypeInfo)){
+            *ppvObject = (ITypeInfo*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_ITypeComp)){
+            *ppvObject = (ITypeComp*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IActiveScriptParse)){
+            *ppvObject = (IActiveScriptParse*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IActiveScript)){
+            *ppvObject = (IActiveScript*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IObjectSafety)){
+            *ppvObject = (IObjectSafety*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IUnknown)){
+            *ppvObject = (IDispatch*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IDispatch)){
+            *ppvObject = (IDispatch*)this;
+        }else{
+            return E_NOINTERFACE;
+        }
 
-		this->AddRef();
-		return S_OK;
-	}
+        this->AddRef();
+        return S_OK;
+    }
     ULONG STDMETHODCALLTYPE AddRef(){ return InterlockedIncrement(&m_refc); }
     ULONG STDMETHODCALLTYPE Release(){ LONG refc = InterlockedDecrement(&m_refc); if(!refc){ delete this; return 0; } return refc; }
 
@@ -3960,21 +3960,21 @@ private:
 
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject){
-		if(::IsEqualGUID(riid, IID_IClassFactory)){
-			*ppvObject = (IClassFactory*)this;
-		}else
-		if(::IsEqualGUID(riid, IID_IUnknown)){
-			*ppvObject = (IClassFactory*)this;
-		}else
+        if(::IsEqualGUID(riid, IID_IClassFactory)){
+            *ppvObject = (IClassFactory*)this;
+        }else
+        if(::IsEqualGUID(riid, IID_IUnknown)){
+            *ppvObject = (IClassFactory*)this;
+        }else
         {
 OLECHAR buf[256];
 ::StringFromGUID2(riid, buf, 256);
 DEBUG("[NOTIMPL]%ls\n", buf)
-			return E_NOINTERFACE;
-		}
+            return E_NOINTERFACE;
+        }
 
-		this->AddRef();
-		return S_OK;
+        this->AddRef();
+        return S_OK;
     }
     ULONG STDMETHODCALLTYPE AddRef(){ return InterlockedIncrement(&m_refc); }
     ULONG STDMETHODCALLTYPE Release(){ LONG refc = InterlockedDecrement(&m_refc); if(!refc){ delete this; return 0; } return refc; }
@@ -3988,11 +3988,11 @@ DEBUG("%s\n", __func__)
     }
     
     HRESULT STDMETHODCALLTYPE LockServer(BOOL fLock){
-		if(fLock){
-			InterlockedIncrement(&m_refc);
-		}else{
-			InterlockedDecrement(&m_refc);
-		}
+        if(fLock){
+            InterlockedIncrement(&m_refc);
+        }else{
+            InterlockedDecrement(&m_refc);
+        }
         return S_OK;
     }
 } g_oFactory;
@@ -4007,27 +4007,27 @@ DEBUG("%s\n", __func__)
 
 extern "C"{
 
-wchar_t		g_aDLLPath[MAX_PATH]		= L"";
+wchar_t     g_aDLLPath[MAX_PATH]        = L"";
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved){
-	BOOL bReturn = TRUE;
+    BOOL bReturn = TRUE;
 
-	switch(fdwReason)
-	{
-	case DLL_PROCESS_ATTACH:
-		{
-			::GetModuleFileNameW(hinstDLL, g_aDLLPath, MAX_PATH);
+    switch(fdwReason)
+    {
+    case DLL_PROCESS_ATTACH:
+        {
+            ::GetModuleFileNameW(hinstDLL, g_aDLLPath, MAX_PATH);
 DEBUG("%s\n", __func__)
-		}
-		break;
-	case DLL_PROCESS_DETACH:
-		{
+        }
+        break;
+    case DLL_PROCESS_DETACH:
+        {
             //none
-		}
-		break;
-	}
+        }
+        break;
+    }
 
-	return bReturn;
+    return bReturn;
 }
 
 HRESULT CALLBACK DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv){
@@ -4044,108 +4044,108 @@ HRESULT CALLBACK DllCanUnloadNow(){
 
 STDAPI DllRegisterServer(void)
 {
-	HRESULT hr = E_FAIL;
+    HRESULT hr = E_FAIL;
 
     HRESULT RegistCOM(const wchar_t* pProgID, const wchar_t* pCLSID, const wchar_t* pThreadingModel);
-	if(
-		SUCCEEDED(hr = RegistCOM(L"openvbs", L"{23ADC41D-068C-4D0B-B3F6-0792F675E1B6}", L"Both"))	&&
-		true)
-	{
-		hr = S_OK;
-	}
+    if(
+        SUCCEEDED(hr = RegistCOM(L"openvbs", L"{23ADC41D-068C-4D0B-B3F6-0792F675E1B6}", L"Both"))   &&
+        true)
+    {
+        hr = S_OK;
+    }
 
-	return hr;
+    return hr;
 }
 
 STDAPI DllUnregisterServer(void)
 {
-	HRESULT hr = E_FAIL;
+    HRESULT hr = E_FAIL;
 
     HRESULT UnregistCOM(const wchar_t* pProgID, const wchar_t* pCLSID);
-	if(
-		SUCCEEDED(hr = UnregistCOM(L"openvbs", L"{23ADC41D-068C-4D0B-B3F6-0792F675E1B6}"))	&&
-		true)
-	{
-		hr = S_OK;
-	}
+    if(
+        SUCCEEDED(hr = UnregistCOM(L"openvbs", L"{23ADC41D-068C-4D0B-B3F6-0792F675E1B6}"))  &&
+        true)
+    {
+        hr = S_OK;
+    }
 
-	return hr;
+    return hr;
 }
 
 
 
 HRESULT RegistCOM(const wchar_t* pProgID, const wchar_t* pCLSID, const wchar_t* pThreadingModel)
 {
-	HRESULT hr = E_FAIL;
+    HRESULT hr = E_FAIL;
 
 
 
-	HKEY hPROGID		= NULL;
-	HKEY hPROGID_CLSID	= NULL;
-	HKEY hCLSID			= NULL;
-	HKEY hCLSID_CLSID	= NULL;
-	HKEY hCLSID_CLSID_InProcServer32	= NULL;
+    HKEY hPROGID        = NULL;
+    HKEY hPROGID_CLSID  = NULL;
+    HKEY hCLSID         = NULL;
+    HKEY hCLSID_CLSID   = NULL;
+    HKEY hCLSID_CLSID_InProcServer32    = NULL;
 
-	DWORD dwDisposition;
+    DWORD dwDisposition;
 
-	if(
-		::RegCreateKeyExW(HKEY_CLASSES_ROOT, pProgID, 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hPROGID, &dwDisposition)	== ERROR_SUCCESS &&
-		::RegCreateKeyExW(hPROGID, L"CLSID", 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hPROGID_CLSID, &dwDisposition)		== ERROR_SUCCESS &&
-		::RegSetValueExW(hPROGID_CLSID, NULL, 0, REG_SZ, (const BYTE *)pCLSID, 2*38+2)														== ERROR_SUCCESS &&
+    if(
+        ::RegCreateKeyExW(HKEY_CLASSES_ROOT, pProgID, 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hPROGID, &dwDisposition)  == ERROR_SUCCESS &&
+        ::RegCreateKeyExW(hPROGID, L"CLSID", 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hPROGID_CLSID, &dwDisposition)     == ERROR_SUCCESS &&
+        ::RegSetValueExW(hPROGID_CLSID, NULL, 0, REG_SZ, (const BYTE *)pCLSID, 2*38+2)                                                      == ERROR_SUCCESS &&
 
-		::RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ | KEY_WRITE, &hCLSID)	== ERROR_SUCCESS &&
-			::RegCreateKeyExW(hCLSID, pCLSID, 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hCLSID_CLSID, &dwDisposition)									== ERROR_SUCCESS &&
-			::RegSetValueExW(hCLSID_CLSID, NULL, 0, REG_SZ, (const BYTE *)pProgID, 2*(DWORD)::wcslen(pProgID)+2)															== ERROR_SUCCESS &&
-			::RegCreateKeyExW(hCLSID_CLSID, L"InProcServer32", 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hCLSID_CLSID_InProcServer32, &dwDisposition)	== ERROR_SUCCESS &&
-			::RegSetValueExW(hCLSID_CLSID_InProcServer32, NULL, 0, REG_SZ, (const BYTE *)g_aDLLPath, 2*(DWORD)::wcslen(g_aDLLPath)+2)										== ERROR_SUCCESS &&
-			::RegSetValueExW(hCLSID_CLSID_InProcServer32, L"ThreadingModel", 0, REG_SZ, (const BYTE *)pThreadingModel, 2*(DWORD)::wcslen(pThreadingModel)+2)				== ERROR_SUCCESS &&
-		true)
-	{
-		hr = S_OK;
-	}
+        ::RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ | KEY_WRITE, &hCLSID)  == ERROR_SUCCESS &&
+            ::RegCreateKeyExW(hCLSID, pCLSID, 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hCLSID_CLSID, &dwDisposition)                                 == ERROR_SUCCESS &&
+            ::RegSetValueExW(hCLSID_CLSID, NULL, 0, REG_SZ, (const BYTE *)pProgID, 2*(DWORD)::wcslen(pProgID)+2)                                                            == ERROR_SUCCESS &&
+            ::RegCreateKeyExW(hCLSID_CLSID, L"InProcServer32", 0, REG_NONE, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hCLSID_CLSID_InProcServer32, &dwDisposition) == ERROR_SUCCESS &&
+            ::RegSetValueExW(hCLSID_CLSID_InProcServer32, NULL, 0, REG_SZ, (const BYTE *)g_aDLLPath, 2*(DWORD)::wcslen(g_aDLLPath)+2)                                       == ERROR_SUCCESS &&
+            ::RegSetValueExW(hCLSID_CLSID_InProcServer32, L"ThreadingModel", 0, REG_SZ, (const BYTE *)pThreadingModel, 2*(DWORD)::wcslen(pThreadingModel)+2)                == ERROR_SUCCESS &&
+        true)
+    {
+        hr = S_OK;
+    }
 
-	if(hPROGID)						::RegCloseKey(hPROGID);
-	if(hPROGID_CLSID)				::RegCloseKey(hPROGID_CLSID);
-	if(hCLSID)						::RegCloseKey(hCLSID);
-	if(hCLSID_CLSID)				::RegCloseKey(hCLSID_CLSID);
-	if(hCLSID_CLSID_InProcServer32)	::RegCloseKey(hCLSID_CLSID_InProcServer32);
+    if(hPROGID)                     ::RegCloseKey(hPROGID);
+    if(hPROGID_CLSID)               ::RegCloseKey(hPROGID_CLSID);
+    if(hCLSID)                      ::RegCloseKey(hCLSID);
+    if(hCLSID_CLSID)                ::RegCloseKey(hCLSID_CLSID);
+    if(hCLSID_CLSID_InProcServer32) ::RegCloseKey(hCLSID_CLSID_InProcServer32);
 
 
 
-	return hr;
+    return hr;
 }
 
 HRESULT UnregistCOM(const wchar_t* pProgID, const wchar_t* pCLSID)
 {
-	HRESULT hr = E_FAIL;
+    HRESULT hr = E_FAIL;
 
 
 
-	HKEY hPROGID		= NULL;
-	HKEY hCLSID			= NULL;
-	HKEY hCLSID_CLSID	= NULL;
+    HKEY hPROGID        = NULL;
+    HKEY hCLSID         = NULL;
+    HKEY hCLSID_CLSID   = NULL;
 
-	if(
-		::RegOpenKeyExW(HKEY_CLASSES_ROOT, pProgID, 0, KEY_READ | KEY_WRITE, &hPROGID)	== ERROR_SUCCESS &&
-		::RegDeleteKeyW(hPROGID, L"CLSID")												== ERROR_SUCCESS &&
-		::RegDeleteKeyW(HKEY_CLASSES_ROOT, pProgID)										== ERROR_SUCCESS &&
+    if(
+        ::RegOpenKeyExW(HKEY_CLASSES_ROOT, pProgID, 0, KEY_READ | KEY_WRITE, &hPROGID)  == ERROR_SUCCESS &&
+        ::RegDeleteKeyW(hPROGID, L"CLSID")                                              == ERROR_SUCCESS &&
+        ::RegDeleteKeyW(HKEY_CLASSES_ROOT, pProgID)                                     == ERROR_SUCCESS &&
 
-		::RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ | KEY_WRITE, &hCLSID)	== ERROR_SUCCESS &&
-			::RegOpenKeyExW(hCLSID, pCLSID, 0, KEY_READ | KEY_WRITE, &hCLSID_CLSID)			== ERROR_SUCCESS &&
-			::RegDeleteKeyW(hCLSID_CLSID, L"InProcServer32")								== ERROR_SUCCESS &&
-			::RegDeleteKeyW(hCLSID, pCLSID)													== ERROR_SUCCESS &&
-		true)
-	{
-		hr = S_OK;
-	}
+        ::RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ | KEY_WRITE, &hCLSID)  == ERROR_SUCCESS &&
+            ::RegOpenKeyExW(hCLSID, pCLSID, 0, KEY_READ | KEY_WRITE, &hCLSID_CLSID)         == ERROR_SUCCESS &&
+            ::RegDeleteKeyW(hCLSID_CLSID, L"InProcServer32")                                == ERROR_SUCCESS &&
+            ::RegDeleteKeyW(hCLSID, pCLSID)                                                 == ERROR_SUCCESS &&
+        true)
+    {
+        hr = S_OK;
+    }
 
-	if(hPROGID)			::RegCloseKey(hPROGID);
-	if(hCLSID)			::RegCloseKey(hCLSID);
-	if(hCLSID_CLSID)	::RegCloseKey(hCLSID_CLSID);
+    if(hPROGID)         ::RegCloseKey(hPROGID);
+    if(hCLSID)          ::RegCloseKey(hCLSID);
+    if(hCLSID_CLSID)    ::RegCloseKey(hCLSID_CLSID);
 
 
 
-	return hr;
+    return hr;
 }
 
 }
