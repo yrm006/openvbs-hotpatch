@@ -166,6 +166,29 @@ public:
     std::vector<_disp_ptr_t> m_addedItems;
 
 private:
+    static VARIANT* GetArg(DISPPARAMS* pDispParams, int idx, VARIANT* pDefault){
+        int i = (int)pDispParams->cArgs - 1 - idx;
+        if(0 <= i){
+            VARIANT* pv = &pDispParams->rgvarg[i];
+            if(pv->vt == (VT_BYREF|VT_VARIANT) && pv->pvarVal) pv = pv->pvarVal;
+            if(pv->vt != VT_ERROR) return pv;
+        }
+        return pDefault;
+    }
+
+    static HRESULT GetArgStrict(DISPPARAMS* pDispParams, int idx, VARIANT* pDefault, VARIANT*& out){
+        int i = (int)pDispParams->cArgs - 1 - idx;
+        if(0 <= i){
+            VARIANT* pv = &pDispParams->rgvarg[i];
+            if(pv->vt == (VT_BYREF|VT_VARIANT) && pv->pvarVal) pv = pv->pvarVal;
+            if(pv->vt == VT_ERROR) return DISP_E_TYPEMISMATCH;
+            out = pv;
+            return S_OK;
+        }
+        out = pDefault;
+        return S_OK;
+    }
+
     static HRESULT ResolveByRefAndDefaultProp(VARIANT*& pv, _variant_t& tmp, LCID lcid, bool ignoreError = false, EXCEPINFO* pExcepInfo = nullptr){
         if(!pv)                 return E_INVALIDARG;
         if(tmp.vt != VT_EMPTY)  return E_INVALIDARG;
@@ -206,6 +229,20 @@ private:
                 tmp = L"";
                 pv = &tmp;
             }
+            return S_OK;
+        }
+
+        if(vt == VT_I8 && (pv->vt == VT_CY || pv->vt == (VT_BYREF|VT_CY))){
+            // Work around oleaut32 VarI8FromCy rounding bug on negative CY values
+            long long raw = (pv->vt == VT_CY) ? pv->cyVal.int64 : (pv->pcyVal ? pv->pcyVal->int64 : 0);
+            long long q = raw / 10000;
+            long long r = raw % 10000;
+            if(r > 5000 || (r == 5000 && (q & 1))) ++q;
+            else if(r < -5000 || (r == -5000 && (q & 1))) --q;
+            tmp.Clear();
+            tmp.vt = VT_I8;
+            tmp.llVal = q;
+            pv = &tmp;
             return S_OK;
         }
 
@@ -946,7 +983,7 @@ public:
         DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
     {
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
-        _variant_t vd2{ {{{VT_I8,0,0,0,{0}}}} };
+        _variant_t vd2{ {{{VT_I4,0,0,0,{0}}}} };
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
@@ -959,11 +996,11 @@ public:
         if(pv1->vt == VT_ERROR) return E_INVALIDARG;
         if(pv1->vt == VT_NULL)  return VBS_E_INVALIDUSEOFNULL;
 
-        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
-        if(pv2->llVal < 0) return E_INVALIDARG;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I4, lcid, false, pExcepInfo))) return hr;
+        if(pv2->lVal < 0) return E_INVALIDARG;
 
         _variant_t v;
-        if( SUCCEEDED( hr = VarRound(pv1, (int)pv2->llVal, &v) ) ){
+        if( SUCCEEDED( hr = VarRound(pv1, (int)pv2->lVal, &v) ) ){
             *pVarResult = v.Detach();
             return S_OK;
         }
@@ -1700,19 +1737,39 @@ public:
     {
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
 
         _variant_t v1;
-        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, false, pExcepInfo);
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I4, lcid, false, pExcepInfo);
         if(FAILED(hr)) return hr;
-        if(!( 0x00<=pv1->llVal && pv1->llVal<0x100 )) return E_INVALIDARG;
 
-        BSTR s = SysAllocStringLen(nullptr, 1);
-        s[0] = pv1->llVal;
+        CPINFO cpi = {};
+        bool isDBCS = GetCPInfo(CP_ACP, &cpi) && cpi.MaxCharSize > 1;
+        long v = pv1->lVal;
+        if(isDBCS){
+            if(v < -32768 || 65535 < v) return E_INVALIDARG;
+        }else{
+            if(v < 0 || 255 < v) return E_INVALIDARG;
+        }
+
+        unsigned short ch = (unsigned short)v;
+        char mb[2];
+        int mbLen;
+        if(ch < 0x100){
+            mb[0] = (char)ch;
+            mbLen = 1;
+        }else{
+            mb[0] = (char)(ch >> 8);
+            mb[1] = (char)(ch & 0xFF);
+            mbLen = 2;
+        }
+
+        wchar_t wbuf[2] = { 0, 0 };
+        int wlen = MultiByteToWideChar(CP_ACP, 0, mb, mbLen, wbuf, 2);
+        if(wlen <= 0) return E_INVALIDARG;
 
         pVarResult->vt = VT_BSTR;
-        pVarResult->bstrVal = s;
+        pVarResult->bstrVal = SysAllocStringLen(wbuf, 1);
 
         return S_OK;
     }
@@ -1782,19 +1839,38 @@ public:
     {
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
 
-        _variant_t v1;
-        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+        _variant_t v0, v1;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv1, v0, lcid, false, pExcepInfo);
         if(FAILED(hr)) return hr;
-        if(pv1->vt == VT_NULL){
-            pVarResult->vt = VT_NULL;
-            return S_OK;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        VARTYPE origVt = pv1->vt & ~VT_BYREF;
+
+        unsigned long long val;
+        if(origVt == VT_I8 || origVt == VT_UI8){
+            hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+            if(FAILED(hr)) return hr;
+            val = (unsigned long long)pv1->llVal;
+        }else{
+            hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I4, lcid, true, pExcepInfo);
+            if(FAILED(hr)) return hr;
+            if(pv1->vt == VT_NULL){
+                pVarResult->vt = VT_NULL;
+                return S_OK;
+            }
+            if(origVt == VT_I2 || origVt == VT_BOOL){
+                val = (unsigned short)pv1->lVal;
+            }else
+            if(origVt == VT_UI1){
+                val = (unsigned char)pv1->lVal;
+            }else{
+                val = (unsigned long)pv1->lVal;
+            }
         }
 
         wchar_t buf[22+1];    // log8(2^64) + NULL
-        swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llo", pv1->llVal);
+        swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llo", val);
 
         pVarResult->vt = VT_BSTR;
         pVarResult->bstrVal = SysAllocString(buf);
@@ -1807,19 +1883,38 @@ public:
     {
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
 
-        _variant_t v1;
-        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+        _variant_t v0, v1;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv1, v0, lcid, false, pExcepInfo);
         if(FAILED(hr)) return hr;
-        if(pv1->vt == VT_NULL){
-            pVarResult->vt = VT_NULL;
-            return S_OK;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        VARTYPE origVt = pv1->vt & ~VT_BYREF;
+
+        unsigned long long val;
+        if(origVt == VT_I8 || origVt == VT_UI8){
+            hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+            if(FAILED(hr)) return hr;
+            val = (unsigned long long)pv1->llVal;
+        }else{
+            hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I4, lcid, true, pExcepInfo);
+            if(FAILED(hr)) return hr;
+            if(pv1->vt == VT_NULL){
+                pVarResult->vt = VT_NULL;
+                return S_OK;
+            }
+            if(origVt == VT_I2 || origVt == VT_BOOL){
+                val = (unsigned short)pv1->lVal;
+            }else
+            if(origVt == VT_UI1){
+                val = (unsigned char)pv1->lVal;
+            }else{
+                val = (unsigned long)pv1->lVal;
+            }
         }
 
         wchar_t buf[16+1];    // log16(2^64) + NULL
-        swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llX", pv1->llVal);
+        swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llX", val);
 
         pVarResult->vt = VT_BSTR;
         pVarResult->bstrVal = SysAllocString(buf);
@@ -1833,9 +1928,8 @@ public:
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
         _variant_t vd2{ {{{VT_BSTR,0,0,0,{(long long)SysAllocString(L" ")}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
+        VARIANT* pv2 = GetArg(pDispParams, 1, &vd2);
 
         _variant_t v1, v2;
         HRESULT hr;
@@ -1857,7 +1951,9 @@ public:
             while(i < n){
                 _variant_t v;
                 VARIANT* pvs = &data[i];
-                if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pvs, v, VT_BSTR, lcid, false, pExcepInfo))) break;
+                hr = ChangeArgTypeAndBSTRRegularize(pvs, v, VT_BSTR, lcid, false, pExcepInfo);
+                if(hr == VBS_E_INVALIDUSEOFNULL) hr = DISP_E_TYPEMISMATCH;
+                if(FAILED(hr)) break;
 
                 if(0 < i) rs += pv2->bstrVal;
                 rs += pvs->bstrVal;
@@ -1883,14 +1979,13 @@ public:
         _variant_t vd3{ {{{VT_I8,0,0,0,{-1}}}} };
         _variant_t vd4{ {{{VT_I8,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-
+        VARIANT *pv1, *pv2, *pv3, *pv4;
         _variant_t v1, v2, v3, v4;
         HRESULT hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 0, &vd1, pv1))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 1, &vd2, pv2))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 2, &vd3, pv3))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 3, &vd4, pv4))) return hr;
         if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo))) return hr;
         if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
         if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8,   lcid, false, pExcepInfo))) return hr;
@@ -1902,14 +1997,15 @@ public:
         int (*cmp)(const wchar_t*, const wchar_t*, size_t) = (pv4->llVal) ? _wcsnicmp : std::wcsncmp;
 
         std::vector<BSTR> rv;
-        if(n && 0 < SysStringLen(src)){
+        int ls = (int)SysStringLen(src);
+        if(n && 0 < ls){
             n -= (n < 0) ? 0 : 1;
 
-            int lt = SysStringLen(tgt);
-            int e = SysStringLen(src)-lt;
+            int lt = (int)SysStringLen(tgt);
             int s = 0;
-            int i = s;
             if(0 < lt){
+                int e = ls - lt;
+                int i = 0;
                 while( i <= e ){
                     if(n && cmp(src+i, tgt, lt) == 0){
                         rv.push_back( SysAllocStringLen(src+s, i-s) );
@@ -1920,10 +2016,8 @@ public:
                         i += 1;
                     }
                 }
-            }else{
-                i = e + 1;
             }
-            rv.push_back( SysAllocStringLen(src+s, i-s) );
+            rv.push_back( SysAllocStringLen(src+s, ls-s) );
         }
 
         // Make Array
@@ -1957,14 +2051,13 @@ public:
         _variant_t vd3{ {{{VT_BOOL,0,0,0,{VARIANT_TRUE}}}} };
         _variant_t vd4{ {{{VT_I8,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-
+        VARIANT *pv1, *pv2, *pv3, *pv4;
         _variant_t v1, v2, v3, v4;
         HRESULT hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 0, &vd1, pv1))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 1, &vd2, pv2))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 2, &vd3, pv3))) return hr;
+        if(FAILED(hr = GetArgStrict(pDispParams, 3, &vd4, pv4))) return hr;
         if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
         if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
         if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_BOOL, lcid, false, pExcepInfo))) return hr;
@@ -1979,7 +2072,7 @@ public:
         bool inc = (pv3->boolVal == VARIANT_TRUE);
         int (*cmp)(const wchar_t*, const wchar_t*, size_t) = (pv4->llVal) ? _wcsnicmp : std::wcsncmp;
 
-        std::vector<BSTR> rv;
+        std::vector<_variant_t> rv;
         hr = S_OK;
 
         VARIANT* data;
@@ -1990,19 +2083,24 @@ public:
             while(i < n){
                 _variant_t ve;
                 VARIANT* pve = &data[i];
-                if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pve, ve, VT_BSTR, lcid, false, pExcepInfo))) break;
+                if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pve, ve, VT_BSTR, lcid, true, pExcepInfo))) break;
 
-                int e = SysStringLen(pve->bstrVal)-lt;
-                int j = 0;
-                while(j <= e){
-                    if(cmp(pve->bstrVal+j, tgt, lt) == 0){
-                        break;
+                bool hit = false;
+                if(pve->vt != VT_NULL){
+                    int e = (int)SysStringLen(pve->bstrVal) - lt;
+                    int j = 0;
+                    while(j <= e){
+                        if(cmp(pve->bstrVal+j, tgt, lt) == 0){
+                            hit = true;
+                            break;
+                        }
+                        ++j;
                     }
-                    ++j;
                 }
 
-                if( ((j <= e)&&inc) || (!(j <= e)&&!inc) ){
-                    rv.push_back( SysAllocString(pve->bstrVal) );
+                if(hit == inc){
+                    rv.emplace_back();
+                    if(FAILED(hr = VariantCopy(&rv.back(), &data[i]))) break;
                 }
 
                 ++i;
@@ -2010,10 +2108,7 @@ public:
         }
         SafeArrayUnaccessData(psa);
 
-        if(FAILED(hr)){
-            for(BSTR b : rv) SysFreeString(b);
-            return hr;
-        }
+        if(FAILED(hr)) return hr;
 
         // Make Array
         SAFEARRAYBOUND sab{(ULONG)rv.size(), 0};
@@ -2024,9 +2119,7 @@ public:
         {
             int i = 0;
             while(i < sab.cElements){
-                rdata[i].vt = VT_BSTR;
-                rdata[i].bstrVal = rv[i];
-                rv[i] = nullptr;
+                rdata[i] = rv[i].Detach();
                 ++i;
             }
         }
@@ -2258,15 +2351,13 @@ public:
     HRESULT vbDateAdd(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
         DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
     {
-        //###NEED CHECK
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
         _variant_t vd2{ {{{VT_ERROR,0,0,0,{0}}}} };
         _variant_t vd3{ {{{VT_ERROR,0,0,0,{0}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
+        VARIANT* pv2 = GetArg(pDispParams, 1, &vd2);
+        VARIANT* pv3 = GetArg(pDispParams, 2, &vd3);
 
         _variant_t v1, v2, v3;
         HRESULT hr;
@@ -2278,48 +2369,100 @@ public:
             return S_OK;
         }
 
-        long long n = (long long)pv2->dblVal;
-
-        SYSTEMTIME st;
-        VariantTimeToSystemTime(pv3->date, &st);
-
-        istring s(pv1->bstrVal);
-        if(s == L"yyyy"){
-            st.wYear += n;
-        }else
-        if(s == L"q"){
-            st.wMonth += 3 * n;
-        }else
-        if(s == L"m"){
-            st.wMonth += n;
-        }else
-        if(s == L"y"){
-            st.wDay += n;//#?#
-        }else
-        if(s == L"d"){
-            st.wDay += n;
-        }else
-        if(s == L"w"){
-            st.wDay += n;//#?#
-        }else
-        if(s == L"ww"){
-            st.wDay += 7 * n;
-        }else
-        if(s == L"h"){
-            st.wHour += n;
-        }else
-        if(s == L"n"){
-            st.wMinute += n;
-        }else
-        if(s == L"s"){
-            st.wSecond += n;
-        }else
-        {
-            return E_INVALIDARG;
+        long long n;
+        double t = std::trunc(pv2->dblVal);
+        if(!std::isfinite(t) || t < -2147483648.0 || 2147483647.0 < t){
+            n = INT32_MIN; // matches vbscript.dll int32 truncation / indefinite behavior
+        }else{
+            n = (long long)(int32_t)t;
         }
 
-        double vt;
-        SystemTimeToVariantTime(&st, &vt);
+        SYSTEMTIME st = {};
+        if(!VariantTimeToSystemTime(pv3->date, &st)) return E_INVALIDARG;
+
+        double vt = 0.0;
+        istring s(pv1->bstrVal);
+        if(s == L"yyyy" || s == L"q" || s == L"m"){
+            long long addMonths = 0;
+            if(s == L"yyyy"){
+                if(n < -10000 || 10000 < n) return E_INVALIDARG;
+                addMonths = n * 12;
+            }else
+            if(s == L"q"){
+                if(n < -40000 || 40000 < n) return E_INVALIDARG;
+                addMonths = n * 3;
+            }else{
+                if(n < -120000 || 120000 < n) return E_INVALIDARG;
+                addMonths = n;
+            }
+
+            long long totalMonths = (long long)st.wYear * 12 + (st.wMonth - 1) + addMonths;
+            long long newYear = totalMonths / 12;
+            long long rem = totalMonths % 12;
+            if(rem < 0){
+                rem += 12;
+                newYear -= 1;
+            }
+            int newMonth = (int)rem + 1;
+            if(newYear < 100 || 9999 < newYear) return E_INVALIDARG;
+
+            static const int dm[12] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+            int maxDay = (newMonth == 2 && ((newYear % 4 == 0 && newYear % 100 != 0) || (newYear % 400 == 0)))
+                ? 29
+                : dm[newMonth - 1];
+
+            st.wYear  = (WORD)newYear;
+            st.wMonth = (WORD)newMonth;
+            if(st.wDay > maxDay) st.wDay = (WORD)maxDay;
+
+            if(!SystemTimeToVariantTime(&st, &vt)) return E_INVALIDARG;
+        }else
+        if(s == L"y" || s == L"d" || s == L"w" || s == L"ww" || s == L"h" || s == L"n" || s == L"s"){
+            SYSTEMTIME stDate = {};
+            stDate.wYear  = st.wYear;
+            stDate.wMonth = st.wMonth;
+            stDate.wDay   = st.wDay;
+            double dateOnly = 0.0;
+            if(!SystemTimeToVariantTime(&stDate, &dateOnly)) return E_INVALIDARG;
+
+            long long dayNum   = (long long)std::llround(dateOnly);
+            long long secOfDay = (long long)st.wHour * 3600 + (long long)st.wMinute * 60 + (long long)st.wSecond;
+
+            if(s == L"y" || s == L"d" || s == L"w"){
+                if(n < -4000000 || 4000000 < n) return E_INVALIDARG;
+                dayNum += n;
+            }else
+            if(s == L"ww"){
+                if(n < -600000 || 600000 < n) return E_INVALIDARG;
+                dayNum += n * 7;
+            }else
+            if(s == L"h"){
+                if(n < -100000000LL || 100000000LL < n) return E_INVALIDARG;
+                secOfDay += n * 3600;
+            }else
+            if(s == L"n"){
+                if(n < -6000000000LL || 6000000000LL < n) return E_INVALIDARG;
+                secOfDay += n * 60;
+            }else{
+                if(n < -360000000000LL || 360000000000LL < n) return E_INVALIDARG;
+                secOfDay += n;
+            }
+
+            long long carryDays = secOfDay / 86400;
+            secOfDay %= 86400;
+            if(secOfDay < 0){
+                secOfDay += 86400;
+                carryDays -= 1;
+            }
+            dayNum += carryDays;
+
+            if(dayNum < -657434 || 2958465 < dayNum) return E_INVALIDARG;
+
+            double frac = (double)secOfDay / 86400.0;
+            vt = (dayNum >= 0) ? ((double)dayNum + frac) : ((double)dayNum - frac);
+        }else{
+            return E_INVALIDARG;
+        }
 
         pVarResult->vt = VT_DATE;
         pVarResult->date = vt;
@@ -2379,17 +2522,16 @@ public:
         DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
     {
         _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
-        _variant_t vd2{ {{{VT_I8   ,0,0,0,{-1}}}} };
-        _variant_t vd3{ {{{VT_I8   ,0,0,0,{-2}}}} };
-        _variant_t vd4{ {{{VT_I8   ,0,0,0,{-2}}}} };
-        _variant_t vd5{ {{{VT_I8   ,0,0,0,{-2}}}} };
+        _variant_t vd2{ {{{VT_I4   ,0,0,0,{-1}}}} };
+        _variant_t vd3{ {{{VT_I4   ,0,0,0,{-2}}}} };
+        _variant_t vd4{ {{{VT_I4   ,0,0,0,{-2}}}} };
+        _variant_t vd5{ {{{VT_I4   ,0,0,0,{-2}}}} };
 
-        int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        VARIANT* pv5 = (0 <= an-5) ? &pDispParams->rgvarg[an-5] : &vd5;
+        VARIANT* pv1 = GetArg(pDispParams, 0, &vd1);
+        VARIANT* pv2 = GetArg(pDispParams, 1, &vd2);
+        VARIANT* pv3 = GetArg(pDispParams, 2, &vd3);
+        VARIANT* pv4 = GetArg(pDispParams, 3, &vd4);
+        VARIANT* pv5 = GetArg(pDispParams, 4, &vd5);
 
         _variant_t v1, v2, v3, v4, v5;
         HRESULT hr;
@@ -2402,13 +2544,13 @@ public:
             pv1 = &v1;
         }
 
-        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
-        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8, lcid, false, pExcepInfo))) return hr;
-        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8, lcid, false, pExcepInfo))) return hr;
-        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv5, v5, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I4, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I4, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I4, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv5, v5, VT_I4, lcid, false, pExcepInfo))) return hr;
 
         BSTR r = NULL;
-        hr = VarFormatNumber(pv1, (int)pv2->llVal, (int)pv3->llVal, (int)pv4->llVal, (int)pv5->llVal, 0, &r);
+        hr = VarFormatNumber(pv1, (int)pv2->lVal, (int)pv3->lVal, (int)pv4->lVal, (int)pv5->lVal, 0, &r);
         if(SUCCEEDED(hr)){
             VariantInit(pVarResult);
             pVarResult->vt = VT_BSTR;
