@@ -7,6 +7,9 @@
 #include <string>
 #include <map>
 
+static constexpr HRESULT VBS_E_OBJECTNOTSET     = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_CONTROL, 91);
+static constexpr HRESULT VBS_E_INVALIDUSEOFNULL = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_CONTROL, 94);
+
 
 
 //---
@@ -3392,6 +3395,9 @@ private:
         }
 
         {
+            if(res.vt == VT_DECIMAL){ // temporary: avoid wReserved1..3 collision with VTX_*
+                VariantChangeType(&res, &res, 0, VT_R8);
+            }
             res.wReserved1 = VTX_NONE;
             res.wReserved2 = VTX_NONE;
             res.wReserved3 = VTX_NONE;
@@ -3443,6 +3449,9 @@ private:
         }
 
         {
+            if(res.vt == VT_DECIMAL){ // temporary: avoid wReserved1..3 collision with VTX_*
+                VariantChangeType(&res, &res, 0, VT_R8);
+            }
             res.wReserved1 = VTX_NONE;
             res.wReserved2 = VTX_NONE;
             res.wReserved3 = VTX_NONE;
@@ -4594,15 +4603,35 @@ private:
             SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
             SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Bad class name");
         }else
+        if(m_err->m_hr == DISP_E_MEMBERNOTFOUND){
+            m_err->wCode = 438;
+            SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Object doesn't support this property or method");
+        }else
         if(m_err->m_hr == E_INVALIDARG){
             m_err->wCode = 5;
             SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
             SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Invalid argument");
         }else
-        if(m_err->m_hr == CTL_E_OVERFLOW){
+        if(m_err->m_hr == CTL_E_OVERFLOW || m_err->m_hr == DISP_E_OVERFLOW){
             m_err->wCode = 6;
             SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
             SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Overflow");
+        }else
+        if(m_err->m_hr == DISP_E_TYPEMISMATCH){
+            m_err->wCode = 13;
+            SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Type mismatch");
+        }else
+        if(m_err->m_hr == VBS_E_OBJECTNOTSET){
+            m_err->wCode = 91;
+            SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Object variable not set");
+        }else
+        if(m_err->m_hr == VBS_E_INVALIDUSEOFNULL){
+            m_err->wCode = 94;
+            SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Invalid use of Null");
         }else
         if(!m_err->wCode){
 			if(m_err->bstrDescription){
@@ -7252,6 +7281,9 @@ public:
 
         int i = 0;
         while (i < pDispParams->cArgs) {
+            if(pDispParams->rgvarg[i].vt == VT_DECIMAL){ // temporary: avoid wReserved1..3 collision with VTX_*
+                VariantChangeType(&pDispParams->rgvarg[i], &pDispParams->rgvarg[i], 0, VT_R8);
+            }
             pDispParams->rgvarg[i].wReserved1 = VTX_NONE;
             pDispParams->rgvarg[i].wReserved2 = VTX_NONE;
             pDispParams->rgvarg[i].wReserved3 = VTX_NONE;

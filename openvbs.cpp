@@ -165,7 +165,61 @@ public:
 
     std::vector<_disp_ptr_t> m_addedItems;
 
+private:
+    static HRESULT ResolveByRefAndDefaultProp(VARIANT*& pv, _variant_t& tmp, LCID lcid, bool ignoreError = false, EXCEPINFO* pExcepInfo = nullptr){
+        if(!pv)                 return E_INVALIDARG;
+        if(tmp.vt != VT_EMPTY)  return E_INVALIDARG;
+
+        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+
+        if(pv->vt == VT_DISPATCH){
+            if(!pv->pdispVal) return ignoreError ? S_OK : VBS_E_OBJECTNOTSET;
+
+            DISPPARAMS dp = { nullptr, nullptr, 0, 0 };
+            HRESULT hr = pv->pdispVal->Invoke(DISPID_VALUE, IID_NULL, lcid, DISPATCH_PROPERTYGET | DISPATCH_METHOD, &dp, &tmp, (ignoreError ? nullptr : pExcepInfo), nullptr);
+            if(FAILED(hr)){
+                return ignoreError ? S_OK : hr;
+            }
+
+            pv = &tmp;
+            if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+        }
+
+        return S_OK;
+    }
+
+    static HRESULT ChangeArgTypeAndBSTRRegularize(VARIANT*& pv, _variant_t& tmp, VARTYPE vt, LCID lcid, bool allowNull = false, EXCEPINFO* pExcepInfo = nullptr){
+        HRESULT hr = ResolveByRefAndDefaultProp(pv, tmp, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv->vt == VT_DISPATCH || pv->vt == (VT_BYREF|VT_DISPATCH)){
+            return DISP_E_TYPEMISMATCH;
+        }
+        if(pv->vt == VT_ERROR){
+            return E_INVALIDARG;
+        }
+        if(pv->vt == VT_NULL){
+            return allowNull ? S_OK : VBS_E_INVALIDUSEOFNULL;
+        }
+        if(pv->vt == vt){
+            if(pv->vt == VT_BSTR && !pv->bstrVal){
+                tmp = L"";
+                pv = &tmp;
+            }
+            return S_OK;
+        }
+
+        hr = VariantChangeType(&tmp, pv, (vt == VT_BSTR ? VARIANT_ALPHABOOL : 0), vt);
+        if(FAILED(hr)) return hr;
+
+        pv = &tmp;
+
+        if(pv->vt == VT_BSTR && !pv->bstrVal) pv->bstrVal = SysAllocString(L"");
+        return S_OK;
+    }
+
 public:
+    // IDispatch
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject){ return E_NOTIMPL; }
     ULONG STDMETHODCALLTYPE AddRef(){ return InterlockedIncrement(&m_refc); }
     ULONG STDMETHODCALLTYPE Release(){ LONG refc = InterlockedDecrement(&m_refc); if(!refc){ delete this; return 0; } return refc; }
@@ -258,12 +312,12 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
         CLSID clsid;
-        HRESULT hr;
         if(
             SUCCEEDED( hr = (pv1->bstrVal[0] == L'{') ? CLSIDFromString(pv1->bstrVal, &clsid) : CLSIDFromProgID(pv1->bstrVal, &clsid) ) &&
             SUCCEEDED( hr = CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER|CLSCTX_LOCAL_SERVER, IID_IDispatch, (void**)&pVarResult->pdispVal) )   &&
@@ -281,11 +335,11 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        HRESULT hr;
         if( SUCCEEDED( hr = CoGetObject(pv1->bstrVal, nullptr, IID_IDispatch, (void**)&pVarResult->pdispVal) ) ){
             pVarResult->vt = VT_DISPATCH;
         }
@@ -464,10 +518,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+        _variant_t v;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv, v, lcid, true);
+        if(FAILED(hr)) return hr;
 
         pVarResult->vt = VT_UI8;
-        pVarResult->llVal = pv->vt;
+        pVarResult->llVal = pv->vt & ~VT_BYREF;
 
         return S_OK;
     }
@@ -478,7 +534,9 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+        _variant_t v;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv, v, lcid, true);
+        if(FAILED(hr)) return hr;
 
         pVarResult->vt = VT_BOOL;
         pVarResult->boolVal = (pv->vt & VT_ARRAY) ? VARIANT_TRUE : VARIANT_FALSE;
@@ -506,7 +564,9 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+        _variant_t v;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv, v, lcid, true);
+        if(FAILED(hr)) return hr;
 
         pVarResult->vt = VT_BOOL;
         pVarResult->boolVal = (pv->vt == VT_EMPTY) ? VARIANT_TRUE : VARIANT_FALSE;
@@ -520,7 +580,9 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
+        _variant_t v;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv, v, lcid, true);
+        if(FAILED(hr)) return hr;
 
         pVarResult->vt = VT_BOOL;
         pVarResult->boolVal = (pv->vt == VT_NULL) ? VARIANT_TRUE : VARIANT_FALSE;
@@ -568,16 +630,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_BOOL) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_BOOL, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCByte(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -586,16 +644,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_UI1) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_UI1, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCCur(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -604,16 +658,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_CY) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_CY, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCDate(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -622,16 +672,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_DATE) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_DATE, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCDbl(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -640,16 +686,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_R8) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCInt(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -658,16 +700,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_I2) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_I2, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCLng(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -676,16 +714,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_I4) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_I4, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCLnglng(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -694,16 +728,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_I8) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_I8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCSng(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -712,16 +742,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_R4) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_R4, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbCStr(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -730,16 +756,12 @@ public:
         if(!( pDispParams->cArgs == 1 )) return E_INVALIDARG;
 
         VARIANT* pv = pDispParams->rgvarg;
-        if(pv->vt == (VT_BYREF|VT_VARIANT)) pv = pv->pvarVal;
-
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv, 0, VT_BSTR) ) ){
-            *pVarResult = v.Detach();
-            return S_OK;
-        }
-        
-        return hr;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv, v, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+
+        if(pv == &v){ *pVarResult = v.Detach(); return S_OK; }
+        return VariantCopy(pVarResult, pv);
     }
 
     HRESULT vbLBound(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -750,16 +772,19 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
+
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
 
         if(!( pv1->vt&VT_ARRAY )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_I8   )) return E_INVALIDARG;
+        SAFEARRAY* psa = (pv1->vt & VT_BYREF) ? (pv1->pparray ? *pv1->pparray : nullptr) : pv1->parray;
+        if(!psa || pv2->llVal <= 0) return E_INVALIDARG;
 
         long res;
-        HRESULT hr;
-        if( SUCCEEDED( hr = SafeArrayGetLBound(pv1->parray, pv2->lVal, &res ) ) ){
+        if( SUCCEEDED( hr = SafeArrayGetLBound(psa, (UINT)pv2->llVal, &res ) ) ){
             pVarResult->vt = VT_I8;
             pVarResult->llVal = res;
             return S_OK;
@@ -776,16 +801,19 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
+
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
 
         if(!( pv1->vt&VT_ARRAY )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_I8   )) return E_INVALIDARG;
+        SAFEARRAY* psa = (pv1->vt & VT_BYREF) ? (pv1->pparray ? *pv1->pparray : nullptr) : pv1->parray;
+        if(!psa || pv2->llVal <= 0) return E_INVALIDARG;
 
         long res;
-        HRESULT hr;
-        if( SUCCEEDED( hr = SafeArrayGetUBound(pv1->parray, pv2->lVal, &res ) ) ){
+        if( SUCCEEDED( hr = SafeArrayGetUBound(psa, (UINT)pv2->llVal, &res ) ) ){
             pVarResult->vt = VT_I8;
             pVarResult->llVal = res;
             return S_OK;
@@ -822,16 +850,13 @@ public:
     HRESULT vbRandomize(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
         DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
     {
-        _variant_t vd1{ {{{VT_ERROR,0,0,0,{0}}}} };
-
         int an = pDispParams->cArgs;
-        VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
-
-        if(!( pv1->vt==VT_ERROR || pv1->vt==VT_I8 )) return E_INVALIDARG;
-
-        if(pv1->vt == VT_I8){
-            m_rnd.seed(pv1->llVal);
+        if(0 < an){
+            VARIANT* pv1 = &pDispParams->rgvarg[an-1];
+            _variant_t v1;
+            HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+            if(FAILED(hr)) return hr;
+            m_rnd.seed((uint64_t)(long long)pv1->dblVal);
         }else{
             std::random_device rd;
             m_rnd.seed(rd());
@@ -845,19 +870,20 @@ public:
     HRESULT vbRnd(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
         DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr)
     {
-        _variant_t vd1{ {{{VT_I8,0,0,0,{1}}}} };
+        _variant_t vd1(1.0);
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        if(pv1->llVal < 0){
-            m_rnd.seed(pv1->llVal);
+        if(pv1->dblVal < 0.0){
+            m_rnd.seed((uint64_t)(long long)pv1->dblVal);
             m_rnd_last = (m_rnd()>>11) / 9007199254740992.0;
         }else
-        if(0 < pv1->llVal){
+        if(0.0 < pv1->dblVal){
             m_rnd_last = (m_rnd()>>11) / 9007199254740992.0;
         }else
         {
@@ -877,12 +903,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_ERROR) return E_INVALIDARG;
 
         _variant_t v;
-        HRESULT hr;
         if( SUCCEEDED( hr = VarInt(pv1, &v) ) ){
             *pVarResult = v.Detach();
             return S_OK;
@@ -898,12 +926,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_ERROR) return E_INVALIDARG;
 
         _variant_t v;
-        HRESULT hr;
         if( SUCCEEDED( hr = VarFix(pv1, &v) ) ){
             *pVarResult = v.Detach();
             return S_OK;
@@ -920,16 +950,20 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
-        if(!( pv2->vt==VT_I8    )) return E_INVALIDARG;
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_ERROR) return E_INVALIDARG;
+        if(pv1->vt == VT_NULL)  return VBS_E_INVALIDUSEOFNULL;
+
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(pv2->llVal < 0) return E_INVALIDARG;
 
         _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VarRound(pv1, pv2->llVal, &v) ) ){
+        if( SUCCEEDED( hr = VarRound(pv1, (int)pv2->llVal, &v) ) ){
             *pVarResult = v.Detach();
             return S_OK;
         }
@@ -944,29 +978,21 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v(0LL);
-        HRESULT hr;
-        if( SUCCEEDED( hr = VarCmp(pv1, &v, 0, 0) ) ){
-            if(hr == VARCMP_LT){
-                pVarResult->vt = VT_I8;
-                pVarResult->llVal = -1;
-            }else
-            if(hr == VARCMP_GT){
-                pVarResult->vt = VT_I8;
-                pVarResult->llVal = +1;
-            }else
-            {
-                pVarResult->vt = VT_I8;
-                pVarResult->llVal =  0;
-            }
-            return S_OK;
+        pVarResult->vt = VT_I8;
+        if(pv1->dblVal < 0.0){
+            pVarResult->llVal = -1;
+        }else
+        if(0.0 < pv1->dblVal){
+            pVarResult->llVal = +1;
+        }else{
+            pVarResult->llVal =  0;
         }
-        
-        return hr;
+        return S_OK;
     }
 
     HRESULT vbAbs(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -976,12 +1002,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_ERROR) return E_INVALIDARG;
 
         _variant_t v;
-        HRESULT hr;
         if( SUCCEEDED( hr = VarAbs(pv1, &v) ) ){
             *pVarResult = v.Detach();
             return S_OK;
@@ -997,21 +1025,15 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if( pv1->dblVal < 0.0 ) return E_INVALIDARG;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            if( v.dblVal < 0.0 ) return E_INVALIDARG;
-
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::sqrt(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::sqrt(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbSin(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1021,19 +1043,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::sin(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::sin(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbCos(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1043,19 +1060,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::cos(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::cos(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbTan(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1065,19 +1077,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::tan(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::tan(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbAtn(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1087,19 +1094,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::atan(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::atan(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbLog(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1109,19 +1111,15 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if( pv1->dblVal <= 0.0 ) return E_INVALIDARG;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::log(v.dblVal);
-            return S_OK;
-        }
-        
-        return hr;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::log(pv1->dblVal);
+        return S_OK;
     }
 
     HRESULT vbExp(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1131,22 +1129,17 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(   pv1->vt==VT_ERROR  ) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_R8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
-        _variant_t v;
-        HRESULT hr;
-        if( SUCCEEDED( hr = VariantChangeType(&v, pv1, 0, VT_R8) ) ){
-            pVarResult->vt = VT_R8;
-            pVarResult->dblVal = std::exp(v.dblVal);
-            if(isinf(pVarResult->dblVal)){
-                return CTL_E_OVERFLOW;
-            }
-            return S_OK;
+        pVarResult->vt = VT_R8;
+        pVarResult->dblVal = std::exp(pv1->dblVal);
+        if(isinf(pVarResult->dblVal)){
+            return CTL_E_OVERFLOW;
         }
-        
-        return hr;
+        return S_OK;
     }
 
     HRESULT vbLen(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -1156,11 +1149,13 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v1;{
-            VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            pv1 = &v1;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         pVarResult->vt = VT_I8;
@@ -1177,15 +1172,16 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
 
-        _variant_t v1, v2;{
-            VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            VariantChangeType(&v2, pv2, 0, VT_I8);
-            pv1 = &v1;
-            pv2 = &v2;
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv2->llVal < 0) return E_INVALIDARG;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         UINT pos = 0;
@@ -1207,15 +1203,16 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
 
-        _variant_t v1, v2;{
-            VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            VariantChangeType(&v2, pv2, 0, VT_I8);
-            pv1 = &v1;
-            pv2 = &v2;
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv2->llVal < 0) return E_INVALIDARG;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         UINT pos = SysStringLen(pv1->bstrVal) - pv2->llVal;
@@ -1238,19 +1235,18 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
 
-        _variant_t v1, v2, v3;{
-            VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            VariantChangeType(&v2, pv2, 0, VT_I8);
-            VariantChangeType(&v3, pv3, 0, VT_I8);
-            pv1 = &v1;
-            pv2 = &v2;
-            pv3 = &v3;
+        _variant_t v1, v2, v3;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv2->llVal <= 0 || pv3->llVal < 0) return E_INVALIDARG;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         UINT pos = pv2->llVal-1;
@@ -1271,9 +1267,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         UINT len = SysStringLen(pv1->bstrVal);
 
@@ -1299,9 +1300,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         UINT len = SysStringLen(pv1->bstrVal);
 
@@ -1327,9 +1333,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         UINT len = SysStringLen(pv1->bstrVal);
 
@@ -1349,9 +1360,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         UINT len = SysStringLen(pv1->bstrVal);
 
@@ -1371,16 +1387,21 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         UINT len = SysStringLen(pv1->bstrVal);
 
         int s=0;
         while(s<len && pv1->bstrVal[s]==L' ') ++s;
         int e=len-1;
-        while(0<=e && pv1->bstrVal[e]==L' ') --e;
+        while(s<=e && pv1->bstrVal[e]==L' ') --e;
 
         pVarResult->vt = VT_BSTR;
         pVarResult->bstrVal = SysAllocStringLen(pv1->bstrVal+s, (e+1)-s);
@@ -1404,31 +1425,26 @@ public:
         int an = pDispParams->cArgs;
         if(2 < an){
             pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-            if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
             pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-            if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
             pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-            if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
             pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-            if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
         }else{
             pv1 = &vd1;
             pv2 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd2;
-            if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
             pv3 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd3;
-            if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
             pv4 = &vd4;
         }
 
-        _variant_t v1, v2, v3, v4;{
-            VariantChangeType(&v1, pv1, 0, VT_I8);
-            VariantChangeType(&v2, pv2, 0, VT_BSTR);
-            VariantChangeType(&v3, pv3, 0, VT_BSTR);
-            VariantChangeType(&v4, pv4, 0, VT_I8);
-            pv1 = &v1;
-            pv2 = &v2;
-            pv3 = &v3;
-            pv4 = &v4;
+        _variant_t v1, v2, v3, v4;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv1->llVal <= 0) return E_INVALIDARG;
+        if(pv2->vt == VT_NULL || pv3->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         int l = SysStringLen(pv3->bstrVal);
@@ -1458,24 +1474,16 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
         VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
 
-        _variant_t v1, v2, v3, v4;{
-            VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            VariantChangeType(&v2, pv2, 0, VT_BSTR);
-            VariantChangeType(&v3, pv3, 0, VT_I8);
-            VariantChangeType(&v4, pv4, 0, VT_I8);
-            pv1 = &v1;
-            pv2 = &v2;
-            pv3 = &v3;
-            pv4 = &v4;
-        }
+        _variant_t v1, v2, v3, v4;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8,   lcid, false, pExcepInfo))) return hr;
 
         int l = SysStringLen(pv2->bstrVal);
         int e = 0;
@@ -1503,15 +1511,18 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_I8   )) return E_INVALIDARG;
+        _variant_t v1, v2, v3;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, true,  pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv1->vt == VT_NULL || pv2->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         pVarResult->vt = VT_I8;
         pVarResult->llVal = (pv3->llVal)
@@ -1535,24 +1546,21 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
         VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
         VARIANT* pv5 = (0 <= an-5) ? &pDispParams->rgvarg[an-5] : &vd5;
-        if(pv5->vt == (VT_BYREF|VT_VARIANT)) pv5 = pv5->pvarVal;
         VARIANT* pv6 = (0 <= an-6) ? &pDispParams->rgvarg[an-6] : &vd6;
-        if(pv6->vt == (VT_BYREF|VT_VARIANT)) pv6 = pv6->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv4->vt==VT_I8   )) return E_INVALIDARG;
-        if(!( pv5->vt==VT_I8   )) return E_INVALIDARG;
-        if(!( pv6->vt==VT_I8   )) return E_INVALIDARG;
+        _variant_t v1, v2, v3, v4, v5, v6;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv5, v5, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv6, v6, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(pv4->llVal <= 0) return E_INVALIDARG;
 
         BSTR src = pv1->bstrVal;
         BSTR tgt = pv2->bstrVal;
@@ -1596,9 +1604,10 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
         UINT len = SysStringLen(pv1->bstrVal);
         BSTR s = SysAllocStringLen(nullptr, len);
@@ -1623,16 +1632,27 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_I8 || pv2->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1, v2, v2n;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(pv1->llVal < 0) return E_INVALIDARG;
+
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv2, v2, lcid, false, pExcepInfo))) return hr;
+        if(pv2->vt == VT_DISPATCH || pv2->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+
+        wchar_t c = 0;
+        if(pv2->vt == VT_BSTR){
+            if(!pv2->bstrVal || SysStringLen(pv2->bstrVal) == 0) return E_INVALIDARG;
+            c = pv2->bstrVal[0];
+        }else{
+            if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2n, VT_I8, lcid, false, pExcepInfo))) return hr;
+            c = (wchar_t)pv2->llVal;
+        }
 
         UINT len = pv1->llVal;
         BSTR s = SysAllocStringLen(nullptr, len);
-        wchar_t c = (pv2->vt == VT_BSTR) ? pv2->bstrVal[0] : pv2->llVal;
 
         int i = 0;
         while(i < len){
@@ -1653,9 +1673,11 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->llVal < 0) return E_INVALIDARG;
 
         UINT len = pv1->llVal;
         BSTR s = SysAllocStringLen(nullptr, len);
@@ -1680,9 +1702,10 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
         if(!( 0x00<=pv1->llVal && pv1->llVal<0x100 )) return E_INVALIDARG;
 
         BSTR s = SysAllocStringLen(nullptr, 1);
@@ -1701,9 +1724,10 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
         BSTR s = SysAllocStringLen(nullptr, 1);
         s[0] = pv1->llVal;
@@ -1721,9 +1745,11 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(SysStringLen(pv1->bstrVal) == 0) return E_INVALIDARG;
         if(!( 0x00<=pv1->bstrVal[0] && pv1->bstrVal[0]<0x100 )) return E_INVALIDARG;
 
         pVarResult->vt = VT_I8;
@@ -1739,9 +1765,11 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(SysStringLen(pv1->bstrVal) == 0) return E_INVALIDARG;
 
         pVarResult->vt = VT_I8;
         pVarResult->llVal = pv1->bstrVal[0];
@@ -1756,9 +1784,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         wchar_t buf[22+1];    // log8(2^64) + NULL
         swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llo", pv1->llVal);
@@ -1776,9 +1809,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        if(!( pv1->vt==VT_I8 )) return E_INVALIDARG;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_I8, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
 
         wchar_t buf[16+1];    // log16(2^64) + NULL
         swprintf(buf, sizeof(buf)/sizeof(*buf), L"%llX", pv1->llVal);
@@ -1797,28 +1835,29 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
 
-        if(!( pv1->vt==(VT_ARRAY|VT_VARIANT) && pv1->parray->cDims==1 )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_BSTR )) return E_INVALIDARG;
+        _variant_t v1, v2;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+
+        if((pv1->vt & ~VT_BYREF) != (VT_ARRAY|VT_VARIANT)) return E_INVALIDARG;
+        SAFEARRAY* psa = (pv1->vt & VT_BYREF) ? (pv1->pparray ? *pv1->pparray : nullptr) : pv1->parray;
+        if(!psa || psa->cDims != 1) return E_INVALIDARG;
 
         std::wstring rs;
-        HRESULT hr = S_OK;
+        hr = S_OK;
 
         VARIANT* data;
-        SafeArrayAccessData(pv1->parray, (void**)&data);
+        SafeArrayAccessData(psa, (void**)&data);
         {
-            int n = pv1->parray->rgsabound[0].cElements;
+            int n = psa->rgsabound[0].cElements;
             int i = 0;
             while(i < n){
                 _variant_t v;
                 VARIANT* pvs = &data[i];
-                if(pvs->vt!=VT_BSTR){
-                    if( FAILED(hr = VariantChangeType(&v, pvs, 0, VT_BSTR)) ) break;
-                    pvs = &v;
-                }
+                if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pvs, v, VT_BSTR, lcid, false, pExcepInfo))) break;
 
                 if(0 < i) rs += pv2->bstrVal;
                 rs += pvs->bstrVal;
@@ -1826,10 +1865,12 @@ public:
                 ++i;
             }
         }
-        SafeArrayUnaccessData(pv1->parray);
+        SafeArrayUnaccessData(psa);
 
-        pVarResult->vt = VT_BSTR;
-        pVarResult->bstrVal = SysAllocString(rs.c_str());
+        if(SUCCEEDED(hr)){
+            pVarResult->vt = VT_BSTR;
+            pVarResult->bstrVal = SysAllocString(rs.c_str());
+        }
 
         return hr;
     }
@@ -1844,18 +1885,16 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
         VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_I8   )) return E_INVALIDARG;
-        if(!( pv4->vt==VT_I8   )) return E_INVALIDARG;
+        _variant_t v1, v2, v3, v4;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8,   lcid, false, pExcepInfo))) return hr;
 
         BSTR src = pv1->bstrVal;
         BSTR tgt = pv2->bstrVal;
@@ -1863,7 +1902,7 @@ public:
         int (*cmp)(const wchar_t*, const wchar_t*, size_t) = (pv4->llVal) ? _wcsnicmp : std::wcsncmp;
 
         std::vector<BSTR> rv;
-        if(n){
+        if(n && 0 < SysStringLen(src)){
             n -= (n < 0) ? 0 : 1;
 
             int lt = SysStringLen(tgt);
@@ -1920,18 +1959,20 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
         VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
 
-        if(!( pv1->vt==(VT_ARRAY|VT_VARIANT) && pv1->parray->cDims==1 )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_BOOL )) return E_INVALIDARG;
-        if(!( pv4->vt==VT_I8   )) return E_INVALIDARG;
+        _variant_t v1, v2, v3, v4;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_BOOL, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8,   lcid, false, pExcepInfo))) return hr;
+
+        if((pv1->vt & ~VT_BYREF) != (VT_ARRAY|VT_VARIANT)) return E_INVALIDARG;
+        SAFEARRAY* psa = (pv1->vt & VT_BYREF) ? (pv1->pparray ? *pv1->pparray : nullptr) : pv1->parray;
+        if(!psa || psa->cDims != 1) return E_INVALIDARG;
 
         BSTR tgt = pv2->bstrVal;
         int lt = SysStringLen(tgt);
@@ -1939,36 +1980,40 @@ public:
         int (*cmp)(const wchar_t*, const wchar_t*, size_t) = (pv4->llVal) ? _wcsnicmp : std::wcsncmp;
 
         std::vector<BSTR> rv;
-        HRESULT hr = S_OK;
+        hr = S_OK;
 
         VARIANT* data;
-        SafeArrayAccessData(pv1->parray, (void**)&data);
+        SafeArrayAccessData(psa, (void**)&data);
         {
-            int n = pv1->parray->rgsabound[0].cElements;
+            int n = psa->rgsabound[0].cElements;
             int i = 0;
             while(i < n){
-                if(data[i].vt!=VT_BSTR){
-                    hr = E_INVALIDARG;
-                    break;
-                }
+                _variant_t ve;
+                VARIANT* pve = &data[i];
+                if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pve, ve, VT_BSTR, lcid, false, pExcepInfo))) break;
 
-                int e = SysStringLen(data[i].bstrVal)-lt;
+                int e = SysStringLen(pve->bstrVal)-lt;
                 int j = 0;
                 while(j <= e){
-                    if(cmp(data[i].bstrVal+j, tgt, lt) == 0){
+                    if(cmp(pve->bstrVal+j, tgt, lt) == 0){
                         break;
                     }
                     ++j;
                 }
 
                 if( ((j <= e)&&inc) || (!(j <= e)&&!inc) ){
-                    rv.push_back( SysAllocString(data[i].bstrVal) );
+                    rv.push_back( SysAllocString(pve->bstrVal) );
                 }
 
                 ++i;
             }
         }
-        SafeArrayUnaccessData(pv1->parray);
+        SafeArrayUnaccessData(psa);
+
+        if(FAILED(hr)){
+            for(BSTR b : rv) SysFreeString(b);
+            return hr;
+        }
 
         // Make Array
         SAFEARRAYBOUND sab{(ULONG)rv.size(), 0};
@@ -1990,7 +2035,7 @@ public:
         pVarResult->vt = (VT_ARRAY|VT_VARIANT);
         pVarResult->parray = sa;
 
-        return hr;
+        return S_OK;
     }
 
     HRESULT vbNow(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, 
@@ -2042,14 +2087,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2067,14 +2112,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2092,14 +2137,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2117,14 +2162,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2142,14 +2187,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2167,14 +2212,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2192,14 +2237,14 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
-        _variant_t v;
-        if( SUCCEEDED( VariantChangeType(&v, pv1, 0, VT_DATE) ) ){
-            pv1 = &v;
+        _variant_t v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_DATE, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
-
-        if(!( pv1->vt==VT_DATE )) return E_INVALIDARG;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv1->date, &st);
@@ -2220,49 +2265,54 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
 
-        if(!( pv1->vt==VT_BSTR )) return E_INVALIDARG;
-        if(!( pv2->vt==VT_I8   )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_DATE )) return E_INVALIDARG;
+        _variant_t v1, v2, v3;
+        HRESULT hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_R8,   lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_DATE, lcid, true,  pExcepInfo))) return hr;
+        if(pv3->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
+        }
+
+        long long n = (long long)pv2->dblVal;
 
         SYSTEMTIME st;
         VariantTimeToSystemTime(pv3->date, &st);
 
         istring s(pv1->bstrVal);
         if(s == L"yyyy"){
-            st.wYear += pv2->llVal;
+            st.wYear += n;
         }else
         if(s == L"q"){
-            st.wMonth += 3 * pv2->llVal;
+            st.wMonth += 3 * n;
         }else
         if(s == L"m"){
-            st.wMonth += pv2->llVal;
+            st.wMonth += n;
         }else
         if(s == L"y"){
-            st.wDay += pv2->llVal;//#?#
+            st.wDay += n;//#?#
         }else
         if(s == L"d"){
-            st.wDay += pv2->llVal;
+            st.wDay += n;
         }else
         if(s == L"w"){
-            st.wDay += pv2->llVal;//#?#
+            st.wDay += n;//#?#
         }else
         if(s == L"ww"){
-            st.wDay += 7 * pv2->llVal;
+            st.wDay += 7 * n;
         }else
         if(s == L"h"){
-            st.wHour += pv2->llVal;
+            st.wHour += n;
         }else
         if(s == L"n"){
-            st.wMinute += pv2->llVal;
+            st.wMinute += n;
         }else
         if(s == L"s"){
-            st.wSecond += pv2->llVal;
+            st.wSecond += n;
         }else
         {
             return E_INVALIDARG;
@@ -2336,36 +2386,29 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
         VARIANT* pv2 = (0 <= an-2) ? &pDispParams->rgvarg[an-2] : &vd2;
-        if(pv2->vt == (VT_BYREF|VT_VARIANT)) pv2 = pv2->pvarVal;
         VARIANT* pv3 = (0 <= an-3) ? &pDispParams->rgvarg[an-3] : &vd3;
-        if(pv3->vt == (VT_BYREF|VT_VARIANT)) pv3 = pv3->pvarVal;
         VARIANT* pv4 = (0 <= an-4) ? &pDispParams->rgvarg[an-4] : &vd4;
-        if(pv4->vt == (VT_BYREF|VT_VARIANT)) pv4 = pv4->pvarVal;
         VARIANT* pv5 = (0 <= an-5) ? &pDispParams->rgvarg[an-5] : &vd5;
-        if(pv5->vt == (VT_BYREF|VT_VARIANT)) pv5 = pv5->pvarVal;
 
-        if(!( pv2->vt==VT_I8                     )) return E_INVALIDARG;
-        if(!( pv3->vt==VT_I8 || pv3->vt==VT_BOOL )) return E_INVALIDARG;
-        if(!( pv4->vt==VT_I8 || pv4->vt==VT_BOOL )) return E_INVALIDARG;
-        if(!( pv5->vt==VT_I8 || pv5->vt==VT_BOOL )) return E_INVALIDARG;
-
-        _variant_t v3, v4, v5;{
-            HRESULT hr;
-            hr = VariantChangeType(&v3, pv3, 0, VT_I8);
-            if(FAILED(hr)) return hr;
-            hr = VariantChangeType(&v4, pv4, 0, VT_I8);
-            if(FAILED(hr)) return hr;
-            hr = VariantChangeType(&v5, pv5, 0, VT_I8);
-            if(FAILED(hr)) return hr;
-            pv3 = &v3;
-            pv4 = &v4;
-            pv5 = &v5;
+        _variant_t v1, v2, v3, v4, v5;
+        HRESULT hr;
+        if(FAILED(hr = ResolveByRefAndDefaultProp(pv1, v1, lcid, false, pExcepInfo))) return hr;
+        if(pv1->vt == VT_DISPATCH || pv1->vt == (VT_BYREF|VT_DISPATCH)) return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_ERROR) return E_INVALIDARG;
+        if(pv1->vt == VT_NULL)  return DISP_E_TYPEMISMATCH;
+        if(pv1->vt == VT_EMPTY){
+            v1 = 0LL;
+            pv1 = &v1;
         }
 
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv2, v2, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv3, v3, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv4, v4, VT_I8, lcid, false, pExcepInfo))) return hr;
+        if(FAILED(hr = ChangeArgTypeAndBSTRRegularize(pv5, v5, VT_I8, lcid, false, pExcepInfo))) return hr;
+
         BSTR r = NULL;
-        HRESULT hr = VarFormatNumber(pv1, pv2->llVal, pv3->llVal, pv4->llVal, pv5->llVal, 0, &r);
+        hr = VarFormatNumber(pv1, (int)pv2->llVal, (int)pv3->llVal, (int)pv4->llVal, (int)pv5->llVal, 0, &r);
         if(SUCCEEDED(hr)){
             VariantInit(pVarResult);
             pVarResult->vt = VT_BSTR;
@@ -2400,13 +2443,13 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
         _variant_t v1;
-        if(pv1->vt != VT_BSTR){
-            HRESULT hr = VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            if(FAILED(hr)) return hr;
-            pv1 = &v1;
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, true, pExcepInfo);
+        if(FAILED(hr)) return hr;
+        if(pv1->vt == VT_NULL){
+            pVarResult->vt = VT_NULL;
+            return S_OK;
         }
 
         if(m_pProcessor){
@@ -2429,14 +2472,10 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
         _variant_t v1;
-        if(pv1->vt != VT_BSTR){
-            HRESULT hr = VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            if(FAILED(hr)) return hr;
-            pv1 = &v1;
-        }
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
         if(m_pProcessor){
             DISPPARAMS param = {
@@ -2458,14 +2497,10 @@ public:
 
         int an = pDispParams->cArgs;
         VARIANT* pv1 = (0 <= an-1) ? &pDispParams->rgvarg[an-1] : &vd1;
-        if(pv1->vt == (VT_BYREF|VT_VARIANT)) pv1 = pv1->pvarVal;
 
         _variant_t v1;
-        if(pv1->vt != VT_BSTR){
-            HRESULT hr = VariantChangeType(&v1, pv1, 0, VT_BSTR);
-            if(FAILED(hr)) return hr;
-            pv1 = &v1;
-        }
+        HRESULT hr = ChangeArgTypeAndBSTRRegularize(pv1, v1, VT_BSTR, lcid, false, pExcepInfo);
+        if(FAILED(hr)) return hr;
 
         if(m_pProcessor){
             DISPPARAMS param = {
