@@ -4134,7 +4134,9 @@ private:
         }else
         if(pv->vt == VT_EMPTY && (pv->wReserved1 == VTX_CLASS || pv->wReserved1 == VTX_PROGRAM)){
             //#?# keep this ptr as parent-child
-            CProcessor* pros = new CProcessor(*this, (CProgram*)pv->byref);
+            CProgram* cp = (CProgram*)pv->byref;
+            CProcessor* owner = findProgramOwner(cp->m_granpa);
+            CProcessor* pros = new CProcessor(owner ? *owner : *this, cp);
             pros->m_pc = pros->m_pp->m_code.size()-1;   // to don't-run by default
             newo.Attach(pros);
         }else
@@ -6304,6 +6306,13 @@ private:
                     return true;
                 }
 
+                auto foundC = pp->m_consts.find(pc.s);
+                if(foundC != pp->m_consts.end()){
+                    m_s.push_back(foundC->second);
+                    m_s.back().wReserved1 = VTX_LITERAL;
+                    return true;
+                }
+
                 auto c = pp->m_classes.find(pc.s);
                 if(c != pp->m_classes.end()){
                     {
@@ -6352,6 +6361,13 @@ private:
                     return true;
                 }
 
+                auto foundC = pp->m_consts.find(pc.s);
+                if(foundC != pp->m_consts.end()){
+                    m_s.push_back(foundC->second);
+                    m_s.back().wReserved1 = VTX_LITERAL;
+                    return true;
+                }
+
                 auto c = pp->m_classes.find(pc.s);
                 if(c != pp->m_classes.end()){
                     {
@@ -6365,6 +6381,29 @@ private:
                 }
 
                 ++i;
+            }
+        }
+
+
+
+        // for same-module AddCode / parent scopes (Const & Class)
+        {
+            CProcessor* p = this;
+            while( (p = p->m_parent) ){
+                _variant_t vc;
+                if(p->findConst(pc.s, vc)){
+                    m_s.push_back(vc);
+                    m_s.back().wReserved1 = VTX_LITERAL;
+                    return true;
+                }
+
+                if(CProgram* cp = p->findClass(pc.s)){
+                    _variant_t v;
+                    v.wReserved1 = VTX_CLASS;
+                    v.byref = cp;
+                    m_s.push_back(v);
+                    return true;
+                }
             }
         }
 
@@ -6406,6 +6445,21 @@ private:
 
                 return true;
             }
+
+            _variant_t vc;
+            if(m_global->findConst(pc.s, vc)){
+                m_s.push_back(vc);
+                m_s.back().wReserved1 = VTX_LITERAL;
+                return true;
+            }
+
+            if(CProgram* cp = m_global->findClass(pc.s)){
+                _variant_t v;
+                v.wReserved1 = VTX_CLASS;
+                v.byref = cp;
+                m_s.push_back(v);
+                return true;
+            }
         }
 
 
@@ -6438,6 +6492,70 @@ private:
         }
 
         return true;
+    }
+
+private:
+    bool findConst(const istring& name, _variant_t& out){
+        if(!m_exec.empty()){
+            auto& fe = m_exec.front();
+            auto i = fe.rbegin();
+            while(i != fe.rend()){
+                if((*i)->findConst(name, out)) return true;
+                ++i;
+            }
+        }
+        auto found = m_p0->m_consts.find(name);
+        if(found != m_p0->m_consts.end()){
+            out = found->second;
+            return true;
+        }
+        return false;
+    }
+
+    CProgram* findClass(const istring& name){
+        if(!m_exec.empty()){
+            auto& fe = m_exec.front();
+            auto i = fe.rbegin();
+            while(i != fe.rend()){
+                if(CProgram* cp = (*i)->findClass(name)) return cp;
+                ++i;
+            }
+        }
+        auto found = m_p0->m_classes.find(name);
+        if(found != m_p0->m_classes.end()){
+            return found->second;
+        }
+        return nullptr;
+    }
+
+    CProcessor* findProgramOwnerInTree(CProgram* granpa){
+        if(m_p0.GetInterfacePtr() == granpa) return this;
+
+        if(!m_exec.empty()){
+            auto& fe = m_exec.front();
+            auto i = fe.rbegin();
+            while(i != fe.rend()){
+                if(CProcessor* owner = (*i)->findProgramOwnerInTree(granpa)) return owner;
+                ++i;
+            }
+        }
+        return nullptr;
+    }
+
+    CProcessor* findProgramOwner(CProgram* granpa){
+        if(!granpa) return nullptr;
+
+        if(CProcessor* owner = findProgramOwnerInTree(granpa)) return owner;
+
+        CProcessor* p = this;
+        while( (p = p->m_parent) ){
+            if(CProcessor* owner = p->findProgramOwnerInTree(granpa)) return owner;
+        }
+
+        if(m_global){
+            if(CProcessor* owner = m_global->findProgramOwnerInTree(granpa)) return owner;
+        }
+        return nullptr;
     }
 
 public:
