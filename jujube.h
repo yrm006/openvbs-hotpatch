@@ -3388,7 +3388,10 @@ private:
         }
 
         _variant_t res;
-        if(FAILED( m_err->m_hr = vO.pdispVal->Invoke(vD.lVal, IID_NULL, 0, DISPATCH_METHOD|DISPATCH_PROPERTYGET, &param, &res, m_err, &m_err->m_an) )){
+        EXCEPINFO ex = {};
+        if(FAILED( m_err->m_hr = vO.pdispVal->Invoke(vD.lVal, IID_NULL, 0, DISPATCH_METHOD|DISPATCH_PROPERTYGET, &param, &res, &ex, &m_err->m_an) )){
+            m_err->Clear();
+            *(EXCEPINFO*)m_err.GetInterfacePtr() = ex;
             m_mode = &CProcessor::clock_throw_object;
             --m_pc;
             return false;
@@ -3441,8 +3444,17 @@ private:
 
         while(p-3 < &m_s.back()) m_s.pop_back();
 
+        if(vO.vt != VT_DISPATCH || !vO.pdispVal){
+            m_mode = &CProcessor::clock_throw_noobject;
+            --m_pc;
+            return false;
+        }
+
         _variant_t res;
-        if(FAILED( m_err->m_hr = vO.pdispVal->Invoke(vD.lVal, IID_NULL, 0, DISPATCH_PROPERTYPUT, &param, &res, m_err, &m_err->m_an) )){//!!! DIFF
+        EXCEPINFO ex = {};
+        if(FAILED( m_err->m_hr = vO.pdispVal->Invoke(vD.lVal, IID_NULL, 0, DISPATCH_PROPERTYPUT, &param, &res, &ex, &m_err->m_an) )){//!!! DIFF
+            m_err->Clear();
+            *(EXCEPINFO*)m_err.GetInterfacePtr() = ex;
             m_mode = &CProcessor::clock_throw_object;
             --m_pc;
             return false;
@@ -4555,8 +4567,10 @@ private:
     }
 
     bool clock_throw_invalidcopy(word_t& pc){
-        volatile int e=1;(void)e;// dummy now
-        return false;
+        m_err->wCode = 501;
+        SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+        SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Illegal assignment");
+        return (this->*m_onerr.back())();
     }
 
     bool clock_throw_toomanyarg(word_t& pc){
@@ -4585,8 +4599,10 @@ private:
     }
 
     bool clock_throw_invalidindex(word_t& pc){
-        volatile int e=7;(void)e;// dummy now
-        return false;
+        m_err->wCode = 9;
+        SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+        SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Subscript out of range");
+        return (this->*m_onerr.back())();
     }
 
     bool clock_throw_unexceptedend(word_t& pc){
@@ -5740,9 +5756,10 @@ private:
             }
         }else
         if(pv->vt == (VT_BYREF|VT_VARIANT) && pv->pvarVal->vt == VT_EMPTY){
-            //### m_mode = &CProcessor::clock_throw_typemismatch;
-            //### --m_pc;
-            return false;
+            m_err->m_hr = DISP_E_TYPEMISMATCH;
+            m_mode = &CProcessor::clock_throw_;
+            --m_pc;
+            return true;
         }else
         {
             _variant_t v;
@@ -5810,7 +5827,17 @@ private:
             }
         }
 
-        return (i == m_s.rend());
+        if(i != m_s.rend()){
+            m_err->m_hr = E_FAIL;
+            m_err->wCode = 1002;
+            SysFreeString(m_err->bstrSource); m_err->bstrSource = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Syntax error");
+            m_mode = &CProcessor::clock_throw_;
+            --m_pc;
+            return true;
+        }
+
+        return true;
     }
 
     bool word_literal(word_t& pc){
@@ -7408,18 +7435,32 @@ public:
             ++i;
         }
 
+        auto copyErrToExcepInfo = [&](EXCEPINFO* dst){
+            if(dst && m_err && dst != (EXCEPINFO*)m_err.GetInterfacePtr()){
+                memset(dst, 0, sizeof(EXCEPINFO));
+                dst->wCode = m_err->wCode ? m_err->wCode : (WORD)m_err->scode;
+                dst->scode = m_err->scode;
+                dst->bstrSource = m_err->bstrSource ? SysAllocString(m_err->bstrSource) : nullptr;
+                dst->bstrDescription = m_err->bstrDescription ? SysAllocString(m_err->bstrDescription) : nullptr;
+            }
+        };
+
         if(dispIdMember == 0){
             //### if(m_pc == 0) (*this)(); else
             if(m_p0->m_default){
                 if( SUCCEEDED(hr = (*this)(*m_p0->m_default, pDispParams->rgvarg, pDispParams->cArgs)) ){
                     *pVarResult = m_s.back().Detach();
                     m_s.pop_back();
+                }else{
+                    copyErrToExcepInfo(pExcepInfo);
                 }
             }else{
                 //### think about 'me()'
                 if( SUCCEEDED(hr = (*this)(*m_p0, pDispParams->rgvarg, pDispParams->cArgs)) ){
                     *pVarResult = m_s.back().Detach();
                     m_s.pop_back();
+                }else{
+                    copyErrToExcepInfo(pExcepInfo);
                 }
             }
         }else
@@ -7554,6 +7595,9 @@ public:
             }
         }else
         {
+            if(dispIdMember < DISPID_FORDYNAMICDISP || m_disp.size() <= (size_t)(dispIdMember - DISPID_FORDYNAMICDISP)){
+                return DISP_E_MEMBERNOTFOUND;
+            }
             dispatch_t& disp = m_disp.at(dispIdMember-DISPID_FORDYNAMICDISP);
             if(disp.pr){
                 disp.pr->m_err.Attach(new Error());
@@ -7570,15 +7614,41 @@ public:
                 }
             }else
             if(wFlags & DISPATCH_PROPERTYPUT){
+                if(!disp.pp){
+                    wchar_t buf[256];
+                    if(disp.pf && disp.pf->m_name.length()){
+                        swprintf(buf, 256, L"Illegal assignment: '%ls'", disp.pf->m_name.c_str());
+                    }else{
+                        swprintf(buf, 256, L"Illegal assignment");
+                    }
+                    m_err->wCode = 501;
+                    m_err->scode = 0;
+                    SysFreeString(m_err->bstrSource);      m_err->bstrSource      = SysAllocString(NAME);
+                    SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(buf);
+                    copyErrToExcepInfo(pExcepInfo);
+                    hr = DISP_E_EXCEPTION;
+                }else
                 if(SUCCEEDED( hr = (*this)(*disp.pp, pDispParams->rgvarg, pDispParams->cArgs) )){
                     *pVarResult = m_s.back().Detach();
                     m_s.pop_back();
+                }else{
+                    copyErrToExcepInfo(pExcepInfo);
                 }
             }else
             {
+                if(!disp.pf){
+                    m_err->wCode = 438;
+                    m_err->scode = 0;
+                    SysFreeString(m_err->bstrSource);      m_err->bstrSource      = SysAllocString(NAME);
+                    SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(L"Object doesn't support this property or method");
+                    copyErrToExcepInfo(pExcepInfo);
+                    hr = DISP_E_MEMBERNOTFOUND;
+                }else
                 if(SUCCEEDED( hr = (*this)(*disp.pf, pDispParams->rgvarg, pDispParams->cArgs) )){
                     *pVarResult = m_s.back().Detach();
                     m_s.pop_back();
+                }else{
+                    copyErrToExcepInfo(pExcepInfo);
                 }
             }
         }
