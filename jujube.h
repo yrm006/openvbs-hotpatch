@@ -5204,6 +5204,26 @@ private:
         if(i->wReserved1 == VTX_INST && *((inst_t*)i->byref) == &CProcessor::op_array && ni<2 && prR){
             i->byref = (void*)&s_insts[INST_op_array_put];//&CProcessor::op_array_put;
         }else
+        if(i->wReserved1 == VTX_INST && *((inst_t*)i->byref) == &CProcessor::op_call && ni<2 && ist){
+            wchar_t buf[256];{
+                VARIANT* pProg = &*i - 1;
+                CProgram* prog = (pProg->wReserved1 == VTX_PROGRAM) ? (CProgram*)pProg->byref : nullptr;
+
+                if(prog){
+                    swprintf(buf, sizeof(buf)/sizeof(buf[0]), L"Illegal assignment: '%ls'", prog->m_name.c_str());
+                }else{
+                    swprintf(buf, sizeof(buf)/sizeof(buf[0]), L"Illegal assignment");
+                }
+            }
+
+            m_err->m_hr = E_FAIL;
+            m_err->wCode = 501;
+            m_err->scode = 0;
+            SysFreeString(m_err->bstrSource);      m_err->bstrSource      = SysAllocString(NAME);
+            SysFreeString(m_err->bstrDescription); m_err->bstrDescription = SysAllocString(buf);
+            m_mode = &CProcessor::clock_throw_;
+            --m_pc;
+        }else
         {
             VARIANT* pv = &m_s.back();
             if(
