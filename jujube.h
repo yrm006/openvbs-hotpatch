@@ -872,6 +872,40 @@ private:
 
     mode_t m_parse_mode;
 
+    enum {
+        IF_COND_STMT  = 1,
+        IF_COND_EXPR  = 2,
+        IF_COND_BLOCK = 3,
+        IF_AFTER_THEN = 4,
+        IF_INLINE     = 5,
+        IF_EXPR       = 6,
+    };
+    std::vector<int> m_if_stack;
+
+    bool is_stmt_delim(void* p){
+        return (
+            p == map_word(istring(L":"))    ||
+            p == map_word(istring(L"\n"))   ||
+            p == map_word(istring(L"then")) ||
+        false);
+    }
+
+    bool close_inline_ifs(){
+        if(!m_if_stack.empty() && m_if_stack.back() == IF_AFTER_THEN){
+            m_if_stack.pop_back();
+        }
+        bool closed = false;
+        while(!m_if_stack.empty() && m_if_stack.back() == IF_INLINE){
+            if(!is_stmt_delim(m_code.back().p)){
+                m_code.push_back( { L":", map_word(istring(L":")), _variant_t(), m_lines } );
+            }
+            m_code.push_back( { L"end if", map_word(istring(L"end if")), _variant_t(), m_lines } );
+            m_if_stack.pop_back();
+            closed = true;
+        }
+        return closed;
+    }
+
     const wchar_t* parse_option(const wchar_t* c, size_t len){
         if(len == 8 && _wcsnicmp(L"explicit", c, len) == 0){
             m_code.pop_back();
@@ -1021,7 +1055,12 @@ private:
         }else
         if(len == 1 && (*c == L'\n' || *c == L':')){
             m_parse_mode = &CProgram::parse_;
-            if(*c == L'\n') ++m_lines;
+            if(*c == L'\n'){
+                if(close_inline_ifs()){
+                    m_code.push_back( { L"\n", map_word(istring(L"\n")), _variant_t(), m_lines } );
+                }
+                ++m_lines;
+            }
         }else
         {
             parse_dim_name = istring(c, len);
@@ -1070,7 +1109,12 @@ private:
         }else
         if(len == 1 && (*c == L'\n' || *c == L':')){
             m_parse_mode = &CProgram::parse_;
-            if(*c == L'\n') ++m_lines;
+            if(*c == L'\n'){
+                if(close_inline_ifs()){
+                    m_code.push_back( { L"\n", map_word(istring(L"\n")), _variant_t(), m_lines } );
+                }
+                ++m_lines;
+            }
         }else
         {
             parse_dim_name = istring(c, len);
@@ -1114,7 +1158,12 @@ private:
         }else
         if(len == 1 && (*c == L'\n' || *c == L':')){
             m_parse_mode = &CProgram::parse_;
-            if(*c == L'\n') ++m_lines;
+            if(*c == L'\n'){
+                if(close_inline_ifs()){
+                    m_code.push_back( { L"\n", map_word(istring(L"\n")), _variant_t(), m_lines } );
+                }
+                ++m_lines;
+            }
         }else
         {
             parse_dim_name = istring(c, len);
@@ -1137,7 +1186,12 @@ private:
     const wchar_t* parse_const_colon(const wchar_t* c, size_t len){
         if(len == 1 && (*c == L'\n' || *c == L':')){
             m_parse_mode = &CProgram::parse_;
-            if(*c == L'\n') ++m_lines;
+            if(*c == L'\n'){
+                if(close_inline_ifs()){
+                    m_code.push_back( { L"\n", map_word(istring(L"\n")), _variant_t(), m_lines } );
+                }
+                ++m_lines;
+            }
         }else
         {
             m_parse_mode = nullptr;
@@ -1282,6 +1336,11 @@ private:
             s = m_code.back().s + L" " + s;
             m_code.pop_back();
             m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
+            if(len == 2 && _wcsnicmp(L"if", c, len) == 0){
+                if(!m_if_stack.empty() && (m_if_stack.back() == IF_INLINE || m_if_stack.back() == IF_EXPR)){
+                    m_if_stack.pop_back();
+                }
+            }
         }else
         if(
             (len == 8 && _wcsnicmp(L"function", c, len) == 0)   ||
@@ -1671,7 +1730,53 @@ private:
     }
 
     const wchar_t* parse_(const wchar_t* c, size_t len){
+        if(!m_if_stack.empty() && m_if_stack.back() == IF_AFTER_THEN){
+            if(len == 1 && *c == L'\n'){
+                m_if_stack.pop_back();
+            }else{
+                m_if_stack.back() = IF_INLINE;
+            }
+        }
+
         if( m_code.back().p == map_word(istring(L".")) ){
+            istring s(c, len);
+            m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
+        }else
+        if(len == 2 && _wcsnicmp(L"if", c, len) == 0){
+            bool isStmt = (
+                is_stmt_delim(m_code.back().p)                 ||
+                m_code.back().p == map_word(istring(L"else"))  ||
+            false);
+            m_if_stack.push_back(isStmt ? IF_COND_STMT : IF_COND_EXPR);
+            istring s(c, len);
+            m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
+        }else
+        if(len == 6 && _wcsnicmp(L"elseif", c, len) == 0){
+            m_if_stack.push_back(IF_COND_BLOCK);
+            istring s(c, len);
+            m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
+        }else
+        if(len == 4 && _wcsnicmp(L"then", c, len) == 0){
+            if(!m_if_stack.empty()){
+                if(m_if_stack.back() == IF_COND_STMT){
+                    m_if_stack.back() = IF_AFTER_THEN;
+                }else
+                if(m_if_stack.back() == IF_COND_EXPR){
+                    m_if_stack.back() = IF_EXPR;
+                }else
+                if(m_if_stack.back() == IF_COND_BLOCK){
+                    m_if_stack.pop_back();
+                }
+            }
+            istring s(c, len);
+            m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
+        }else
+        if(len == 4 && _wcsnicmp(L"else", c, len) == 0){
+            if(!m_if_stack.empty() && m_if_stack.back() == IF_INLINE){
+                if(!is_stmt_delim(m_code.back().p)){
+                    m_code.push_back( { L":", map_word(istring(L":")), _variant_t(), m_lines } );
+                }
+            }
             istring s(c, len);
             m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
         }else
@@ -1751,6 +1856,7 @@ private:
             m_parse_mode = &CProgram::parse_class;
         }else
         if(len == 1 && (*c == L'\n' || *c == L':')){
+            if(*c == L'\n') close_inline_ifs();
             istring s(c, len);
             if(m_code.back().p != map_word(s)){
                 m_code.push_back( { s, map_word(s), _variant_t(), m_lines } );
@@ -2252,6 +2358,8 @@ public:
                 ++m_lines;
             }
         }
+
+        close_inline_ifs();
 
         if(mode == &CProgram::parse_class_name){
             m_code.clear();
