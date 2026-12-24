@@ -3708,7 +3708,7 @@ DEBUG("%s\n", __func__)
             auto i = m_ext.begin();
             while( i != m_ext.end() ){
                 IUnknown* p = nullptr;
-                if( !((IDispatch*)i->second) && SUCCEEDED(m_pSite->GetItemInfo(i->first.c_str(), SCRIPTINFO_IUNKNOWN, &p, nullptr)) ){
+                if( (i->second.vt == VT_DISPATCH && i->second.pdispVal == nullptr) && SUCCEEDED(m_pSite->GetItemInfo(i->first.c_str(), SCRIPTINFO_IUNKNOWN, &p, nullptr)) ){
                     IDispatch* pd = nullptr;
                     if( SUCCEEDED(p->QueryInterface(IID_IDispatch, (void**)&pd)) ){
                         m_ext[i->first.c_str()] = (IDispatch*)pd;
